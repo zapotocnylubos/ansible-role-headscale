@@ -81,6 +81,20 @@
     or headscale_running.stdout is not search('"Health":"healthy"')
 
 # Resolved here: values handed to another role are evaluated there, where role_path and template lookups would be its.
+# Containers made before 1.1 run on <project>_default. Compose only restarts them after creating the new network,
+# and they cannot start without the old one: they are recreated.
+- name: Look for containers on the network of before 1.1
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    docker ps --all --quiet --filter label=com.docker.compose.project={{ _headscale_project }}
+    | xargs --no-run-if-empty docker inspect --format '{{ '{{' }}.HostConfig.NetworkMode{{ '}}' }}'
+  args:
+    executable: /bin/bash
+  register: headscale_old_containers
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Render what the server is deployed with
   ansible.builtin.set_fact:
     headscale_stack:
@@ -99,7 +113,9 @@
       public:
         - headscale
       wait_timeout: 120
-      recreate: "{{ 'always' if headscale_config is changed else 'auto' }}"
+      recreate: >-
+        {{ 'always' if headscale_config is changed
+           or (_headscale_project ~ '_default') in headscale_old_containers.stdout_lines else 'auto' }}
   no_log: true
 
 # The stack's network is named after it; a network of that name that Compose did not make for this stack is someone
