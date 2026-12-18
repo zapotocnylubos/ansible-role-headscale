@@ -1,0 +1,32 @@
+---
+# After the stale nodes are gone, so the host's name is free: Headscale names a duplicate web1-1 while the old web1 is
+# there, and a renamed host keeps its node.
+- name: Read this node on the server
+  delegate_to: "{{ _headscale_server_host }}"
+  ansible.builtin.command: "{{ _headscale_server_cli }} nodes list --output json"
+  register: headscale_named_nodes
+  changed_when: false
+  check_mode: false
+  when: headscale_node_key | default('') | length > 0
+
+- name: Name this node after the host
+  vars:
+    node: >-
+      {{ headscale_named_nodes.stdout | default('[]', true) | from_json | default([], true)
+         | selectattr('node_key', 'equalto', headscale_node_key) | first | default({}) }}
+  delegate_to: "{{ _headscale_server_host }}"
+  ansible.builtin.command: "{{ _headscale_server_cli }} nodes rename --identifier {{ node.id }} {{ headscale_host_label }}"
+  changed_when: true
+  when:
+    - headscale_named_nodes is not skipped
+    - node.id is defined
+    - node.given_name != headscale_host_label
+
+- name: Tell Tailscale the host's name
+  ansible.builtin.command: tailscale set --hostname={{ headscale_host_label }}
+  changed_when: true
+  when:
+    - headscale_named_nodes is not skipped
+    - (headscale_named_nodes.stdout | default('[]', true) | from_json | default([], true)
+       | selectattr('node_key', 'equalto', headscale_node_key) | map(attribute='name') | first | default(headscale_host_label))
+      != headscale_host_label

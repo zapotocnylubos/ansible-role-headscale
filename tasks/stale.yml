@@ -1,23 +1,45 @@
 ---
-# A tagged node whose host left the inventory keeps every access its tags grant until it is removed. Never in a run with
-# --limit, which sees only part of the inventory; the next full run removes it.
+# A tagged node no current client holds keeps every access its tags grant until it is removed: a host gone from the
+# inventory, or the old node of a host that was reinstalled and joined again. Matched by node key, never by name, since
+# Headscale renames a duplicate (web1-1). Only when every client of this run reported its key, never in a run with
+# --limit, and never more than half the tagged nodes at once.
 - name: List the nodes
   ansible.builtin.command: "{{ _headscale_server_cli }} nodes list --output json"
   register: headscale_nodes_list
   changed_when: false
   check_mode: false
 
-- name: Remove the tagged nodes of hosts no longer in the inventory
-  ansible.builtin.command: >-
-    {{ _headscale_server_cli }}
-    nodes delete --identifier {{ item.id }} --force
-  loop: >-
-    {{ headscale_nodes_list.stdout | default('[]', true) | from_json | default([], true)
-       | selectattr('tags', 'defined') | rejectattr('tags', 'equalto', None) | rejectattr('tags', 'equalto', [])
-       | rejectattr('given_name', 'in', _headscale_clients | map(attribute='label') | list) | list }}
+- name: Note the nodes no current client holds
+  vars:
+    keys: "{{ _headscale_clients | map(attribute='host') | map('extract', hostvars) | map(attribute='headscale_node_key', default='') | list }}"
+    tagged: >-
+      {{ headscale_nodes_list.stdout | default('[]', true) | from_json | default([], true)
+         | selectattr('tags', 'defined') | rejectattr('tags', 'none') | rejectattr('tags', 'equalto', []) | list }}
+  ansible.builtin.set_fact:
+    headscale_keys_known: "{{ keys | select | list | length == keys | length }}"
+    headscale_tagged_count: "{{ tagged | length }}"
+    headscale_stale: "{{ tagged | rejectattr('node_key', 'in', keys) | list }}"
+
+- name: Refuse to remove most of the network
+  ansible.builtin.assert:
+    that:
+      - headscale_stale | length <= [1, (headscale_tagged_count | int) // 2] | max
+    fail_msg: >-
+      This run would remove {{ headscale_stale | length }} of {{ headscale_tagged_count }} tagged nodes
+      ({{ headscale_stale | map(attribute='given_name') | join(', ') }}): more likely a partial inventory than hosts
+      gone. Remove them by hand with headscale nodes delete if they are.
+    quiet: true
+  when:
+    - ansible_limit is not defined
+    - headscale_keys_known | bool
+
+- name: Remove them
+  ansible.builtin.command: "{{ _headscale_server_cli }} nodes delete --identifier {{ item.id }} --force"
+  loop: "{{ headscale_stale }}"
   loop_control:
     label: "{{ item.given_name }}"
   changed_when: true
   when:
     - ansible_limit is not defined
+    - headscale_keys_known | bool
     - not ansible_check_mode

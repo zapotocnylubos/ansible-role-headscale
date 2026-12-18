@@ -4,18 +4,22 @@ _headscale_project: headscale
 _headscale_label_pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 _headscale_tag_pattern: '^tag:[a-z0-9][a-z0-9-]*$'
 
-_headscale_server_host: >-
-  {{ groups['all'] | select('in', hostvars) | map('extract', hostvars)
-     | selectattr('headscale_server', 'defined') | selectattr('headscale_server') | map(attribute='inventory_hostname')
-     | first | default('') }}
+# Hosts marked by a flag, read with | bool: "false" from an INI inventory is false.
+_headscale_servers: >-
+  {{ groups['all'] | map('extract', hostvars) | selectattr('headscale_server', 'defined')
+     | rejectattr('headscale_server', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
+     | map(attribute='inventory_hostname') | list }}
+_headscale_server_host: "{{ _headscale_servers | first | default('') }}"
 
 # Hosts the other roles mark, whose ports every server may reach: the one exception to "nothing reaches anything".
 _headscale_monitoring_center: >-
   {{ groups['all'] | map('extract', hostvars) | selectattr('monitoring_center', 'defined')
-     | selectattr('monitoring_center') | map(attribute='inventory_hostname') | list }}
+     | rejectattr('monitoring_center', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
+     | map(attribute='inventory_hostname') | list }}
 _headscale_backup_store: >-
   {{ groups['all'] | map('extract', hostvars) | selectattr('backup_store', 'defined')
-     | selectattr('backup_store') | map(attribute='inventory_hostname') | list }}
+     | rejectattr('backup_store', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
+     | map(attribute='inventory_hostname') | list }}
 
 # Every client with its label and tags, the automatic ones included.
 _headscale_clients: >-
@@ -35,22 +39,28 @@ _headscale_clients: >-
 
 _headscale_client_tags: "{{ _headscale_clients | map(attribute='tags') | flatten | unique | sort }}"
 
-# The grants the role adds.
+# The grants the role adds. People reach SSH on each server's own port; servers reach the monitoring center and the
+# backup store. None is written without a source.
 _headscale_grants_automatic: >-
   {%- set grants = [] -%}
-  {%- if headscale_users | length > 0 and _headscale_client_tags | length > 0 -%}
-  {%-   set _ = grants.append({'src': headscale_users | map('regex_replace', '$', '@') | list,
-                               'dst': _headscale_client_tags,
-                               'ip': _headscale_clients | map(attribute='ssh_port') | unique | map('regex_replace', '^', 'tcp:') | list}) -%}
+  {%- if headscale_users | length > 0 -%}
+  {%-   for port in _headscale_clients | map(attribute='ssh_port') | unique | sort -%}
+  {%-     set _ = grants.append({'src': headscale_users | map('regex_replace', '$', '@') | list,
+                                 'dst': _headscale_clients | selectattr('ssh_port', 'equalto', port)
+                                        | map(attribute='tags') | flatten | unique | sort,
+                                 'ip': ['tcp:' ~ port]}) -%}
+  {%-   endfor -%}
   {%- endif -%}
-  {%- for center in _headscale_monitoring_center -%}
-  {%-   set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:monitoring-center'],
-                               'ip': ['tcp:' ~ (hostvars[center].monitoring_center_ingest_port | default(8427))]}) -%}
-  {%- endfor -%}
-  {%- for store in _headscale_backup_store -%}
-  {%-   set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:backup-store'],
-                               'ip': ['tcp:' ~ (hostvars[store].backup_store_port | default(22))]}) -%}
-  {%- endfor -%}
+  {%- if _headscale_client_tags | length > 0 -%}
+  {%-   for center in _headscale_monitoring_center -%}
+  {%-     set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:monitoring-center'],
+                                 'ip': ['tcp:' ~ (hostvars[center].monitoring_center_ingest_port | default(8427))]}) -%}
+  {%-   endfor -%}
+  {%-   for store in _headscale_backup_store -%}
+  {%-     set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:backup-store'],
+                                 'ip': ['tcp:' ~ (hostvars[store].backup_store_port | default(22))]}) -%}
+  {%-   endfor -%}
+  {%- endif -%}
   {{ grants }}
 
 _headscale_grants_all: "{{ _headscale_grants_automatic + headscale_grants }}"
@@ -137,5 +147,5 @@ _headscale_config:
   unix_socket_permission: "0770"
 
 _headscale_distribution: "{{ ansible_facts.distribution | lower }}"
-# The settings file is config.yml, not the config.yaml Headscale looks for by default, so every command names it.
+# Every command names the settings file, rather than relying on Headscale's search for it.
 _headscale_server_cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml

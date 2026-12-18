@@ -11,21 +11,31 @@
       - headscale_users is not string
       - headscale_users | reject('match', '^[a-z0-9][a-z0-9._-]*[a-z0-9]$') | list | length == 0
       - headscale_grants is not string
-      - _headscale_server_host | length > 0
+      - _headscale_servers | length == 1
       - _headscale_clients | map(attribute='label') | unique | length == _headscale_clients | length
     fail_msg: >-
       headscale_url is the server's https address; headscale_tls is acme, files (with headscale_tls_cert and
       headscale_tls_key) or proxy; each host has a unique headscale_host_label (lowercase letters, digits, dashes) and
-      tags such as tag:server; one inventory host has headscale_server: true.
+      tags such as tag:server; exactly one inventory host has headscale_server: true.
     quiet: true
   when: headscale_server | bool or headscale_client | bool
 
+# In this order: the server, then every client joins and has its tags, then the server removes the nodes no current
+# client holds (by node key, so a reinstalled or renamed host keeps its new node), then each node takes its host's name.
 - name: Run the server
   ansible.builtin.include_tasks: server.yml
   when: headscale_server | bool
 
 - name: Join the network
   ansible.builtin.include_tasks: client.yml
+  when: headscale_client | bool
+
+- name: Remove the nodes no current client holds
+  ansible.builtin.include_tasks: stale.yml
+  when: headscale_server | bool
+
+- name: Name the node after the host
+  ansible.builtin.include_tasks: name.yml
   when: headscale_client | bool
 
 - name: Leave the network

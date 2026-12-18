@@ -9,6 +9,17 @@
   ansible.builtin.set_fact:
     headscale_users_present: "{{ headscale_users_list.stdout | default('[]', true) | from_json | default([], true) }}"
 
+# An empty list where people exist is more likely a variable set where the server does not read it (group_vars of a
+# group the server is not in) than a decision to remove everyone and their devices.
+- name: Refuse to remove every user
+  ansible.builtin.assert:
+    that:
+      - headscale_users | length > 0 or headscale_users_present | length == 0
+    fail_msg: >-
+      headscale_users is empty on a server with users ({{ headscale_users_present | map(attribute='name') | join(', ') }}).
+      Set it where the server reads it (group_vars/all), or remove the users by hand.
+    quiet: true
+
 - name: Create the users
   ansible.builtin.command: "{{ _headscale_server_cli }} users create {{ item | quote }}"
   loop: "{{ headscale_users | difference(headscale_users_present | map(attribute='name') | list) }}"

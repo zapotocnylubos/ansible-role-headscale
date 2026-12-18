@@ -10,25 +10,26 @@
     - "{{ _headscale_dir }}"
     - "{{ _headscale_dir }}/config"
 
-# Headscale migrates its database one minor version at a time and cannot go back.
-- name: Read the running version
-  ansible.builtin.command: docker compose --project-name {{ _headscale_project }} images --format json
-  register: headscale_images
-  changed_when: false
+# Headscale migrates its database one minor version at a time and cannot go back. The version deployed is kept in a
+# file, so a missing container does not let a downgrade through.
+- name: Read the version deployed
+  ansible.builtin.slurp:
+    src: "{{ _headscale_dir }}/.version"
+  register: headscale_deployed
   failed_when: false
-  check_mode: false
 
 - name: Check the version step
   vars:
-    running: >-
-      {{ (headscale_images.stdout | default('[]', true) | from_json | selectattr('Repository', 'search', 'headscale$')
-          | map(attribute='Tag') | first | default('')) }}
+    running: "{{ (headscale_deployed.content | default('') | b64decode | trim) }}"
     old: "{{ running | regex_findall('[0-9]+') | map('int') | list }}"
     new: "{{ headscale_version | regex_findall('[0-9]+') | map('int') | list }}"
   ansible.builtin.assert:
     that:
       - old | length == 0 or new >= old
-      - old | length == 0 or new[0] != old[0] or new[1] - old[1] <= 1
+      - >-
+        old | length == 0
+        or (new[0] == old[0] and new[1] - old[1] <= 1)
+        or (new[0] == old[0] + 1 and new[1] == 0)
     fail_msg: >-
       Headscale {{ running }} would become {{ headscale_version }}. It goes forward one minor version at a time (0.28
       to 0.29), never back: going back is restoring the dump taken before the upgrade.
@@ -58,8 +59,16 @@
     path: "{{ _headscale_dir }}/config/policy.hujson"
   register: headscale_policy_current
 
-# A first start has no server to check against; Headscale refuses to start on a bad policy, which the wait catches.
-- name: Put the first policy in place
+- name: Read whether Headscale runs healthy
+  ansible.builtin.command: docker compose --project-name {{ _headscale_project }} ps --format json headscale
+  register: headscale_running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# With no healthy server to check against, as on a first start or after a policy it refused, the new policy goes in
+# place before the deploy: Headscale refuses to start on a bad one, which the wait catches, and the next run fixes it.
+- name: Put the policy in place before the deploy
   ansible.builtin.copy:
     src: "{{ _headscale_dir }}/config/policy.next.hujson"
     dest: "{{ _headscale_dir }}/config/policy.hujson"
@@ -67,7 +76,9 @@
     owner: root
     group: root
     mode: "0644"
-  when: not headscale_policy_current.stat.exists
+  when: >-
+    not headscale_policy_current.stat.exists
+    or headscale_running.stdout is not search('"Health":"healthy"')
 
 # Resolved here: values handed to another role are evaluated there, where role_path and template lookups would be its.
 - name: Render what the server is deployed with
@@ -78,8 +89,13 @@
       dir: "{{ _headscale_dir }}"
       secrets: >-
         {{ {'tls.crt': headscale_tls_cert, 'tls.key': headscale_tls_key} if headscale_tls == 'files' else {} }}
-      # The database and the keys that identify the server to every client; docker cp reads a stopped container too.
-      dump: docker cp "$(docker compose ps --all --quiet headscale)":/var/lib/headscale/. -
+      # The database and the keys that identify the server to every client, with Headscale paused so the database is
+      # consistent; docker cp reads a stopped container too.
+      dump: >-
+        c="$(docker compose ps --all --quiet headscale)";
+        if [ -n "$(docker compose ps --status running --quiet headscale)" ]; then
+        docker pause "$c" >/dev/null; trap 'docker unpause "$c" >/dev/null' EXIT; fi;
+        docker cp "$c":/var/lib/headscale/. -
       public:
         - headscale
       wait_timeout: 120
@@ -92,6 +108,14 @@
     tasks_from: deploy
   vars:
     compose_app_stack: "{{ headscale_stack }}"
+
+- name: Remember the version deployed
+  ansible.builtin.copy:
+    content: "{{ headscale_version }}\n"
+    dest: "{{ _headscale_dir }}/.version"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Compare the policy with the one in force
   ansible.builtin.command: cmp --silent {{ _headscale_dir }}/config/policy.next.hujson {{ _headscale_dir }}/config/policy.hujson
@@ -126,6 +150,3 @@
 
 - name: Manage the users
   ansible.builtin.import_tasks: users.yml
-
-- name: Remove the nodes of hosts no longer in the inventory
-  ansible.builtin.import_tasks: stale.yml

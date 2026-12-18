@@ -19,7 +19,7 @@
       ansible.builtin.assert:
         that:
           - >-
-            verify_check.stdout | regex_findall('(?m)^(vpn|alpha|beta) +: ok=[0-9]+ +changed=0 ') | length == 3
+            verify_check.stdout | regex_findall('(?m)^(vpn|alpha|beta|gamma|delta) +: ok=[0-9]+ +changed=0 ') | length == 5
         fail_msg: "{{ verify_check.stdout_lines[-15:] }}"
         quiet: true
 
@@ -42,7 +42,9 @@
         by_name: "{{ dict(nodes | map(attribute='given_name') | zip(nodes)) }}"
       ansible.builtin.assert:
         that:
-          - by_name.keys() | sort == ['alpha', 'beta', 'vpn']
+          - by_name.keys() | sort == ['alpha', 'beta', 'delta', 'gamma', 'vpn']
+          - by_name.gamma.tags == ['tag:web']
+          - by_name.delta.tags == ['tag:server']
           - by_name.alpha.tags == ['tag:web']
           - by_name.beta.tags == ['tag:db']
           # The server joined its own network, and is the monitoring center of nothing here: tag:server only.
@@ -182,6 +184,65 @@
       register: verify_downgrade
       changed_when: false
       failed_when: verify_downgrade.rc == 0 or (verify_downgrade.stdout ~ verify_downgrade.stderr) is not search('never back')
+
+# A reinstalled host joins as a new node, which Headscale first names gamma-1: the old node goes, the new one is gamma.
+# A renamed host keeps its node under the new name.
+- name: Verify a reinstalled host and a renamed one
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+  tasks:
+    - name: Read gamma's and delta's node keys
+      ansible.builtin.command: "{{ cli }} nodes list --output json"
+      register: verify_keys_before
+      changed_when: false
+
+    - name: Wipe gamma's Tailscale state, as a reinstall would # noqa: command-instead-of-module
+      delegate_to: gamma
+      ansible.builtin.shell: systemctl stop tailscaled && rm -rf /var/lib/tailscale/* && systemctl start tailscaled
+      changed_when: true
+
+    - name: Apply with delta renamed
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --extra-vars molecule_delta_label=delta-renamed"
+      changed_when: true
+
+    - name: Read the nodes after
+      ansible.builtin.command: "{{ cli }} nodes list --output json"
+      register: verify_keys_after
+      changed_when: false
+
+    - name: Check the reinstalled and the renamed host
+      vars:
+        before: "{{ verify_keys_before.stdout | from_json }}"
+        after: "{{ verify_keys_after.stdout | from_json }}"
+        gamma_before: "{{ (before | selectattr('given_name', 'equalto', 'gamma') | first).node_key }}"
+        delta_before: "{{ (before | selectattr('given_name', 'equalto', 'delta') | first).node_key }}"
+      ansible.builtin.assert:
+        that:
+          # One gamma, a new node, the old one gone.
+          - after | selectattr('given_name', 'match', '^gamma') | list | length == 1
+          - (after | selectattr('given_name', 'equalto', 'gamma') | first).node_key != gamma_before
+          - after | selectattr('node_key', 'equalto', gamma_before) | list | length == 0
+          # delta kept its node, under the new name.
+          - (after | selectattr('node_key', 'equalto', delta_before) | first).given_name == 'delta-renamed'
+          - after | selectattr('given_name', 'equalto', 'delta') | list | length == 0
+        fail_msg: "{{ after | map(attribute='given_name') | list }}"
+        quiet: true
+
+    - name: Rename delta back
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }}"
+      changed_when: true
 
 - name: Verify that a host leaving the inventory loses its node, but not in a run with --limit
   hosts: vpn

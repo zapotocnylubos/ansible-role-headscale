@@ -39,12 +39,20 @@
     group: root
     mode: "0644"
 
+- name: Read the installed Tailscale
+  ansible.builtin.command: dpkg-query --show --showformat=${Version} tailscale
+  register: headscale_tailscale_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Install Tailscale
   ansible.builtin.apt:
     name: tailscale={{ headscale_tailscale_version }}
     state: present
-    # Refreshed whenever the repository was just added: cache_valid_time would skip that within the hour.
-    update_cache: "{{ headscale_tailscale_source is changed }}"
+    # Refreshed when the repository was just added or the pin moved: a newer version is not in older lists.
+    update_cache: >-
+      {{ headscale_tailscale_source is changed or headscale_tailscale_installed.stdout != headscale_tailscale_version }}
     allow_downgrade: true
   # In check mode on a new host, the repository is not in apt's lists yet.
   when: not (ansible_check_mode and headscale_tailscale_source is changed)
@@ -81,6 +89,14 @@
          and (prefs.ControlURL | default('') | regex_replace('/+$', '')) == (headscale_url | regex_replace('/+$', '')) }}
     headscale_node_key: "{{ status.Self.PublicKey | default('') if status.BackendState | default('') == 'Running' else '' }}"
 
+- name: Report that this host would join
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} would join the network"
+  changed_when: true
+  when:
+    - not headscale_joined | bool
+    - ansible_check_mode
+
 # A key for this host only, usable once, for ten minutes, with exactly its tags.
 - name: Join the network
   when:
@@ -115,13 +131,7 @@
           - --auth-key=file:/run/headscale-join.key
           - --hostname={{ headscale_host_label }}
           - --accept-dns=false
-          - --reset
       changed_when: true
-
-    - name: Remove the key
-      ansible.builtin.file:
-        path: /run/headscale-join.key
-        state: absent
 
     - name: Read the new node's key
       ansible.builtin.command: tailscale status --json
@@ -131,6 +141,11 @@
     - name: Note the new node's key
       ansible.builtin.set_fact:
         headscale_node_key: "{{ (headscale_joined_status.stdout | from_json).Self.PublicKey }}"
+  always:
+    - name: Remove the key
+      ansible.builtin.file:
+        path: /run/headscale-join.key
+        state: absent
 
 # Tags changed in the inventory are set on the server, without joining again.
 - name: Read this node on the server

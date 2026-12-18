@@ -26,8 +26,10 @@ pushing to the center, backup clients reaching the store.
     180 days.
 - **The inventory is the source of truth.**
   - A host's tags changed in the inventory are changed on the server, without the host joining again.
-  - A host gone from the inventory loses its node. A person dropped from `headscale_users` loses their devices.
-  - A run with `--limit` never removes anything.
+  - A host gone from the inventory loses its node, and a reinstalled host its old one. Nodes are matched by their key,
+    never by name, so a renamed host keeps its node under the new name.
+  - A person dropped from `headscale_users` loses their devices.
+  - A run with `--limit` never removes anything, and no run removes more than half the tagged nodes.
 - **A policy is checked before it is used.** Headscale refuses a bad policy when it reloads, but says so only in its
   log, so the role has the running server check it first. A rejected policy leaves the one in force untouched.
 - **Safe upgrades.**
@@ -64,6 +66,9 @@ collections:
 
 Set the variables **in inventory** (`group_vars`, `host_vars`), not as role parameters. The server builds its policy
 from every client's tags through `hostvars`, so a run with `--limit` still knows the whole network.
+
+`headscale_users` and `headscale_grants` belong in `group_vars/all`, where the server reads them: an empty user list
+on a server with users is refused rather than taken as removing everyone.
 
 ```yaml
 # group_vars/all.yml: every host joins
