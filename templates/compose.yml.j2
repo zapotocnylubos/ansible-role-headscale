@@ -20,8 +20,8 @@ services:
     ports:
 {% if headscale_tls == 'proxy' %}
       - 127.0.0.1:8080:8080
-{% else %}
-      - 443:443
+{% elif headscale_https_port not in ['', none] %}
+      - {{ headscale_https_port }}:443
 {% endif %}
       - 3478:3478/udp
       - 127.0.0.1:9090:9090
@@ -57,6 +57,10 @@ services:
 
 volumes:
   data:
+
+networks:
+  default:
+    name: {{ _headscale_project }}
 {% if headscale_tls == 'files' %}
 
 secrets:

@@ -26,6 +26,10 @@ argument_specs:
           - files
           - proxy
         description: How the server gets its certificate.
+      headscale_https_port:
+        type: raw
+        default: 443
+        description: The host port for TLS, with acme or files; empty publishes none.
       headscale_tls_cert:
         type: str
         default: ""

@@ -126,6 +126,7 @@ docker compose --project-name headscale exec headscale headscale auth register -
 | `headscale_url`            | required         | The server's https address.                                          |
 | `headscale_tls`            | `acme`           | `acme` (Let's Encrypt, by Headscale), `files` (your certificate), `proxy` (a proxy in front). |
 | `headscale_tls_cert`, `headscale_tls_key` | `""` | The certificate and key, PEM, for `files`. The key in Vault.   |
+| `headscale_https_port`     | `443`            | The host port for TLS, with `acme` or `files`; empty publishes none.  |
 | `headscale_acme_email`     | `""`             | For Let's Encrypt, optional.                                          |
 | `headscale_users`          | `[]`             | People, each with their own devices and SSH on every server.          |
 | `headscale_grants`         | `[]`             | Who reaches what, in Tailscale's grants syntax.                       |
@@ -172,6 +173,13 @@ Clients may also open `41641/udp`: faster direct connections, not required.
 **Behind a proxy** (`headscale_tls: proxy`): Headscale listens on `127.0.0.1:8080`. The proxy must pass the
 connection upgrade Tailscale clients make with a POST and `Upgrade: tailscale-control-protocol`, and keep long-lived
 connections open. Cloudflare's proxy does not. The relay is served on the same address; STUN (3478/udp) is reached
+directly.
+
+**Sharing 443 with other services**, behind a router that passes TLS through by server name, such as
+[`zapotocnylubos.sni_router`](https://github.com/zapotocnylubos/ansible-role-sni-router). Headscale keeps ending TLS
+itself, with `acme` or `files`; Let's Encrypt's TLS-ALPN-01 works through such a router. Set `headscale_https_port: ""`,
+and route the server's name to `headscale-headscale-1:443` on the stack's network, `headscale`, without the PROXY protocol, which
+Headscale does not read: it then sees the router's address, not the clients'. STUN (3478/udp) is still reached
 directly.
 
 **Back it up** with [`zapotocnylubos.backup`](https://github.com/zapotocnylubos/ansible-role-backup). Take the keys

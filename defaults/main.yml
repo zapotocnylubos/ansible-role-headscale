@@ -18,6 +18,9 @@ headscale_tls: acme
 headscale_tls_cert: ""
 headscale_tls_key: ""
 headscale_acme_email: ""
+# The host port Headscale's TLS is published on, with acme or files; empty publishes none, for a front that reaches
+# it over the stack's network, headscale, on port 443.
+headscale_https_port: 443
 
 # People, each with their own devices, which they register by hand. Each may reach every server's SSH.
 headscale_users: []
