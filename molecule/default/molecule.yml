@@ -1,0 +1,32 @@
+---
+# A server with Docker inside, which also joins its own network, and two clients, each a Debian 13 container booted
+# with systemd, on a network of their own. A throwaway CA signs the server's certificate for hs.test, which every host
+# trusts: Tailscale needs HTTPS to reconnect. Docker inside a container needs real Docker underneath.
+ansible:
+  cfg:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/.ansible/roles
+  executor:
+    backend: ansible-playbook
+    args:
+      ansible_playbook:
+        - --diff
+        - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory.yml
+  playbooks:
+    create: create.yml
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+    destroy: destroy.yml
+
+scenario:
+  name: default
+  test_sequence:
+    - destroy
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

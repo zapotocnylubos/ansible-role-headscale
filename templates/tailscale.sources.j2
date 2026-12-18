@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+Types: deb
+URIs: https://pkgs.tailscale.com/stable/{{ _headscale_distribution }}
+Suites: {{ ansible_facts.distribution_release }}
+Components: main
+Signed-By: /usr/share/keyrings/tailscale.gpg

@@ -1,0 +1,23 @@
+---
+- name: Log out of the network
+  ansible.builtin.command: tailscale logout
+  register: headscale_logout
+  changed_when: headscale_logout.rc == 0
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Remove Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: absent
+    purge: true
+
+- name: Remove Tailscale's repository, pin and key
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/sources.list.d/tailscale.sources
+    - /etc/apt/preferences.d/tailscale
+    - /usr/share/keyrings/tailscale.gpg
+    - /var/lib/tailscale

@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# The role pins Tailscale; an apt upgrade by hand does not move it.
+Package: tailscale
+Pin: version {{ headscale_tailscale_version }}
+Pin-Priority: 1001

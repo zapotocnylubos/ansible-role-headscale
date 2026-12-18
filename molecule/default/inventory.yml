@@ -1,0 +1,39 @@
+---
+all:
+  vars:
+    molecule_network: headscale-test
+    molecule_subnet: 10.89.95.0/24
+    molecule_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+    headscale_url: https://hs.test
+    headscale_tls: files
+    headscale_tls_cert: "{{ lookup('ansible.builtin.file', molecule_dir ~ '/hs.test.crt') }}"
+    headscale_tls_key: "{{ lookup('ansible.builtin.file', molecule_dir ~ '/hs.test.key') }}"
+    headscale_users:
+      - alice
+  children:
+    # The clients' group of a run where beta has left the inventory.
+    without_beta:
+      hosts:
+        vpn:
+        alpha:
+    hosts_under_test:
+      vars:
+        # On the group, not on all: the implicit localhost that delegated tasks run on must stay local.
+        ansible_connection: community.docker.docker
+        ansible_host: "{{ container_name }}"
+        headscale_client: true
+      hosts:
+        vpn:
+          container_name: headscale-vpn
+          container_ip: 10.89.95.10
+          headscale_server: true
+        alpha:
+          container_name: headscale-alpha
+          container_ip: 10.89.95.11
+          headscale_tags:
+            - tag:web
+        beta:
+          container_name: headscale-beta
+          container_ip: 10.89.95.12
+          # Changed by the tests through an extra variable, which reaches every host: this one alone uses it.
+          headscale_tags: "{{ molecule_beta_tags | default(['tag:db']) }}"

@@ -1,0 +1,253 @@
+---
+# A check run that finds nothing to change: how drift is found.
+- name: Verify drift detection
+  hosts: vpn
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  tasks:
+    - name: Run the converge in check mode
+      delegate_to: localhost
+      ansible.builtin.command: >-
+        ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
+        {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml --check
+      register: verify_check
+      changed_when: false
+
+    - name: Check that it found nothing
+      ansible.builtin.assert:
+        that:
+          - >-
+            verify_check.stdout | regex_findall('(?m)^(vpn|alpha|beta) +: ok=[0-9]+ +changed=0 ') | length == 3
+        fail_msg: "{{ verify_check.stdout_lines[-15:] }}"
+        quiet: true
+
+- name: Verify the server and the joined nodes
+  hosts: vpn
+  become: true
+  gather_facts: false
+  vars:
+    cli: docker compose --project-name headscale exec -T headscale headscale
+  tasks:
+    - name: Read the nodes and the users
+      ansible.builtin.shell: "{{ cli }} nodes list --output json; echo '---'; {{ cli }} users list --output json"
+      register: verify_server
+      changed_when: false
+
+    - name: Check the nodes and the users
+      vars:
+        nodes: "{{ verify_server.stdout.split('---')[0] | from_json }}"
+        users: "{{ verify_server.stdout.split('---')[1] | from_json }}"
+        by_name: "{{ dict(nodes | map(attribute='given_name') | zip(nodes)) }}"
+      ansible.builtin.assert:
+        that:
+          - by_name.keys() | sort == ['alpha', 'beta', 'vpn']
+          - by_name.alpha.tags == ['tag:web']
+          - by_name.beta.tags == ['tag:db']
+          # The server joined its own network, and is the monitoring center of nothing here: tag:server only.
+          - by_name.vpn.tags == ['tag:server']
+          # Tagged nodes never expire.
+          - nodes | selectattr('expiry', 'defined') | rejectattr('expiry', 'none') | list | length == 0
+          - users | map(attribute='name') | list == ['alice']
+        fail_msg: "{{ verify_server.stdout }}"
+        quiet: true
+
+- name: Verify that nothing reaches anything by default, and that a grant opens exactly its port
+  hosts: alpha
+  become: true
+  gather_facts: false
+  vars:
+    beta_ip: "{{ hostvars['beta'].verify_beta_ip }}"
+  pre_tasks:
+    - name: Read beta's address in the network
+      delegate_to: beta
+      ansible.builtin.command: tailscale ip -4
+      register: verify_beta
+      changed_when: false
+      run_once: true
+
+    - name: Note it
+      ansible.builtin.set_fact:
+        verify_beta_ip: "{{ verify_beta.stdout | trim }}"
+      delegate_to: beta
+      delegate_facts: true
+      run_once: true
+
+    - name: Listen on beta on 5432 and 6000
+      delegate_to: beta
+      ansible.builtin.command: systemd-run --unit=probe-{{ item }} python3 -m http.server {{ item }}
+      loop:
+        - 5432
+        - 6000
+      changed_when: true
+  tasks:
+    - name: Try beta on 5432 with no grant
+      ansible.builtin.command: nc -z -w 3 {{ beta_ip }} 5432
+      register: verify_denied
+      changed_when: false
+      failed_when: verify_denied.rc == 0
+
+    - name: Grant web to db on 5432
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
+        {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml --limit vpn
+        --extra-vars '{"headscale_grants": [{"src": ["tag:web"], "dst": ["tag:db"], "ip": ["tcp:5432"]}]}'
+      environment:
+        ANSIBLE_FORCE_COLOR: "false"
+      changed_when: true
+
+    # A new policy reaches the clients within seconds.
+    - name: Reach beta on 5432
+      ansible.builtin.command: nc -z -w 3 {{ beta_ip }} 5432
+      register: verify_granted
+      until: verify_granted.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Try beta on 6000, which no grant opens
+      ansible.builtin.command: nc -z -w 3 {{ beta_ip }} 6000
+      register: verify_other
+      changed_when: false
+      failed_when: verify_other.rc == 0
+
+- name: Verify a tag change, a removed user, the dump, and the version guard
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    cli: docker compose --project-name headscale exec -T headscale headscale
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+  tasks:
+    - name: Read beta's node key
+      delegate_to: beta
+      ansible.builtin.command: tailscale status --json
+      register: verify_beta_before
+      changed_when: false
+
+    # beta's tags change and alice leaves; the server's settings change too, so a dump is taken first.
+    - name: Apply with beta as a cache, without alice, and another log level
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ playbook }} --extra-vars '{"headscale_users": [], "headscale_config_overrides": {"log": {"level": "debug"}}}'
+        --extra-vars @{{ scenario }}/beta-cache.yml
+      changed_when: true
+
+    - name: Read the state after the change
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        {{ cli }} nodes list --output json; echo '---';
+        {{ cli }} users list --output json; echo '---';
+        zstd -dc "$(ls -1t /var/backups/compose-app/headscale/*.zst | head -1)" | tar -t | sort
+      args:
+        executable: /bin/bash
+      register: verify_after
+      changed_when: false
+
+    - name: Read beta's node key after
+      delegate_to: beta
+      ansible.builtin.command: tailscale status --json
+      register: verify_beta_after
+      changed_when: false
+
+    - name: Check the tag change, the removed user and the dump
+      vars:
+        nodes: "{{ verify_after.stdout.split('---')[0] | from_json }}"
+        users: "{{ verify_after.stdout.split('---')[1] | from_json | default([], true) }}"
+        dump: "{{ verify_after.stdout.split('---')[2] }}"
+      ansible.builtin.assert:
+        that:
+          - (nodes | selectattr('given_name', 'equalto', 'beta') | first).tags == ['tag:cache']
+          # Not joined again: the same node key.
+          - (verify_beta_after.stdout | from_json).Self.PublicKey == (verify_beta_before.stdout | from_json).Self.PublicKey
+          - users | length == 0
+          # The dump holds the database and the keys that identify the server to every client.
+          - dump is search('noise_private.key')
+          - dump is search('db.sqlite')
+        fail_msg: "{{ verify_after.stdout }}"
+        quiet: true
+
+    - name: Apply an older version
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --limit vpn --extra-vars headscale_version=0.27.0"
+      register: verify_downgrade
+      changed_when: false
+      failed_when: verify_downgrade.rc == 0 or verify_downgrade.stdout is not search('never back')
+
+- name: Verify that a host leaving the inventory loses its node, but not in a run with --limit
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    cli: docker compose --project-name headscale exec -T headscale headscale
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+  tasks:
+    - name: Apply with beta outside the clients' group, limited to the server
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ playbook }} --limit vpn --extra-vars @{{ scenario }}/beta-cache.yml
+        --extra-vars '{"headscale_users": [], "headscale_clients_group": "without_beta"}'
+      changed_when: true
+
+    - name: Read the nodes after the limited run
+      ansible.builtin.command: "{{ cli }} nodes list --output json"
+      register: verify_limited
+      changed_when: false
+
+    - name: Apply with beta outside the clients' group
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ playbook }} --extra-vars @{{ scenario }}/beta-cache.yml
+        --extra-vars '{"headscale_users": [], "headscale_clients_group": "without_beta"}'
+      changed_when: true
+
+    - name: Read the nodes after the full run
+      ansible.builtin.command: "{{ cli }} nodes list --output json"
+      register: verify_full
+      changed_when: false
+
+    - name: Check that only the full run removed beta
+      ansible.builtin.assert:
+        that:
+          - "'beta' in (verify_limited.stdout | from_json | map(attribute='given_name') | list)"
+          - "'beta' not in (verify_full.stdout | from_json | map(attribute='given_name') | list)"
+        quiet: true
+
+- name: Verify a client leaving the network
+  hosts: alpha
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Remove alpha from the network
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        headscale_client: false
+        headscale_client_remove: true
+
+    - name: Look for Tailscale
+      ansible.builtin.command: dpkg-query --show --showformat='${db:Status-Status}' tailscale
+      register: verify_removed
+      changed_when: false
+      failed_when: false
+
+    - name: Check that it is gone
+      ansible.builtin.assert:
+        that:
+          - verify_removed.stdout != 'installed'
+        quiet: true

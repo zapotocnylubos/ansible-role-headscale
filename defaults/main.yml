@@ -1,0 +1,50 @@
+---
+# Set these in inventory (group_vars, host_vars), not as role parameters: the server builds its policy from every
+# client's tags through hostvars, so a run with --limit still knows the whole network.
+
+# This host runs Headscale, the network's coordination server, as a Compose stack.
+headscale_server: false
+# This host joins the network. The server joins it too.
+headscale_client: false
+
+# The server's address, which every client logs in to. HTTPS: Tailscale clients need it to reconnect after a restart.
+headscale_url: ""
+
+# How the server gets its certificate:
+#   acme   Let's Encrypt, by Headscale itself, on port 443
+#   files  headscale_tls_cert and headscale_tls_key, a certificate you supply
+#   proxy  a proxy in front ends TLS; Headscale listens on 127.0.0.1:8080
+headscale_tls: acme
+headscale_tls_cert: ""
+headscale_tls_key: ""
+headscale_acme_email: ""
+
+# People, each with their own devices, which they register by hand. Each may reach every server's SSH.
+headscale_users: []
+
+# Who reaches what, in Tailscale's grants syntax. Empty: nothing reaches anything, apart from the exceptions the role
+# adds (servers to the monitoring center and the backup store, people to SSH).
+#   - src: ["tag:web"]
+#     dst: ["tag:db"]
+#     ip: ["tcp:5432"]
+headscale_grants: []
+
+# This host's tags.
+headscale_tags:
+  - tag:server
+
+# The host's name in the network: lowercase letters, digits and dashes, unique.
+headscale_host_label: "{{ inventory_hostname }}"
+
+# The hosts whose clients the server knows; a tagged node of a host not among them is removed.
+headscale_clients_group: all
+
+# Leave the network and remove Tailscale from this host (with headscale_client: false).
+headscale_client_remove: false
+
+# Headscale's settings, merged over the role's own (templates/config.yaml.j2).
+headscale_config_overrides: {}
+
+# Exact versions. Headscale is upgraded one minor version at a time.
+headscale_version: 0.29.8
+headscale_tailscale_version: 1.106.6

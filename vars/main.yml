@@ -1,0 +1,140 @@
+---
+_headscale_dir: /srv/headscale
+_headscale_project: headscale
+_headscale_label_pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+_headscale_tag_pattern: '^tag:[a-z0-9][a-z0-9-]*$'
+
+_headscale_server_host: >-
+  {{ groups['all'] | select('in', hostvars) | map('extract', hostvars)
+     | selectattr('headscale_server', 'defined') | selectattr('headscale_server') | map(attribute='inventory_hostname')
+     | first | default('') }}
+
+# Hosts the other roles mark, whose ports every server may reach: the one exception to "nothing reaches anything".
+_headscale_monitoring_center: >-
+  {{ groups['all'] | map('extract', hostvars) | selectattr('monitoring_center', 'defined')
+     | selectattr('monitoring_center') | map(attribute='inventory_hostname') | list }}
+_headscale_backup_store: >-
+  {{ groups['all'] | map('extract', hostvars) | selectattr('backup_store', 'defined')
+     | selectattr('backup_store') | map(attribute='inventory_hostname') | list }}
+
+# Every client with its label and tags, the automatic ones included.
+_headscale_clients: >-
+  {%- set found = [] -%}
+  {%- for name in groups[headscale_clients_group] | default([]) -%}
+  {%-   set h = hostvars[name] -%}
+  {%-   if h.headscale_client | default(false) | bool -%}
+  {%-     set tags = h.headscale_tags | default(['tag:server']) -%}
+  {%-     if name in _headscale_monitoring_center -%}{%- set tags = tags + ['tag:monitoring-center'] -%}{%- endif -%}
+  {%-     if name in _headscale_backup_store -%}{%- set tags = tags + ['tag:backup-store'] -%}{%- endif -%}
+  {%-     set _ = found.append({'host': name, 'label': h.headscale_host_label | default(name),
+                                'tags': tags | unique | sort,
+                                'ssh_port': h.baseline_ssh_port | default(22)}) -%}
+  {%-   endif -%}
+  {%- endfor -%}
+  {{ found }}
+
+_headscale_client_tags: "{{ _headscale_clients | map(attribute='tags') | flatten | unique | sort }}"
+
+# The grants the role adds.
+_headscale_grants_automatic: >-
+  {%- set grants = [] -%}
+  {%- if headscale_users | length > 0 and _headscale_client_tags | length > 0 -%}
+  {%-   set _ = grants.append({'src': headscale_users | map('regex_replace', '$', '@') | list,
+                               'dst': _headscale_client_tags,
+                               'ip': _headscale_clients | map(attribute='ssh_port') | unique | map('regex_replace', '^', 'tcp:') | list}) -%}
+  {%- endif -%}
+  {%- for center in _headscale_monitoring_center -%}
+  {%-   set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:monitoring-center'],
+                               'ip': ['tcp:' ~ (hostvars[center].monitoring_center_ingest_port | default(8427))]}) -%}
+  {%- endfor -%}
+  {%- for store in _headscale_backup_store -%}
+  {%-   set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:backup-store'],
+                               'ip': ['tcp:' ~ (hostvars[store].backup_store_port | default(22))]}) -%}
+  {%- endfor -%}
+  {{ grants }}
+
+_headscale_grants_all: "{{ _headscale_grants_automatic + headscale_grants }}"
+
+# Every tag the policy names, in clients and grants, owned by nobody: only the role assigns them.
+_headscale_policy_tags: >-
+  {{ (_headscale_client_tags
+      + (_headscale_grants_all | map(attribute='src') | flatten | select('match', '^tag:') | list)
+      + (_headscale_grants_all | map(attribute='dst') | flatten | select('match', '^tag:') | list)) | unique | sort }}
+
+_headscale_policy: >-
+  {%- set owners = {} -%}
+  {%- for tag in _headscale_policy_tags -%}{%- set _ = owners.update({tag: []}) -%}{%- endfor -%}
+  {{ {'tagOwners': owners, 'grants': _headscale_grants_all} }}
+
+_headscale_this_client: "{{ _headscale_clients | selectattr('host', 'equalto', inventory_hostname) | first | default({}) }}"
+
+# Headscale's settings. Paths are inside the container: the config directory /etc/headscale, the data volume
+# /var/lib/headscale (the database and the keys that identify the server to every client), the socket on a tmpfs.
+_headscale_config:
+  server_url: "{{ headscale_url }}"
+  listen_addr: "{{ '0.0.0.0:8080' if headscale_tls == 'proxy' else '0.0.0.0:443' }}"
+  metrics_listen_addr: 0.0.0.0:9090
+  grpc_listen_addr: 127.0.0.1:50443
+  grpc_allow_insecure: false
+  trusted_proxies: "{{ ['127.0.0.1/32', '::1/128', '172.16.0.0/12'] if headscale_tls == 'proxy' else [] }}"
+  noise:
+    private_key_path: /var/lib/headscale/noise_private.key
+  prefixes:
+    v4: 100.64.0.0/10
+    v6: fd7a:115c:a1e0::/48
+    allocation: sequential
+  # The server's own relay, for clients that cannot reach each other directly. Nothing from outside the network.
+  derp:
+    server:
+      enabled: true
+      region_id: 999
+      region_code: headscale
+      region_name: Headscale
+      verify_clients: true
+      stun_listen_addr: 0.0.0.0:3478
+      private_key_path: /var/lib/headscale/derp_server_private.key
+      automatically_add_embedded_derp_region: true
+      ipv4: ""
+      ipv6: ""
+    urls: []
+    paths: []
+    auto_update_enabled: false
+    update_frequency: 24h
+  disable_check_updates: true
+  # Personal devices log in again after 180 days; tagged servers never expire.
+  node:
+    expiry: 180d
+    ephemeral:
+      inactivity_timeout: 30m
+  database:
+    type: sqlite
+    sqlite:
+      path: /var/lib/headscale/db.sqlite
+      write_ahead_log: true
+  acme_url: https://acme-v02.api.letsencrypt.org/directory
+  acme_email: "{{ headscale_acme_email }}"
+  tls_letsencrypt_hostname: "{{ (headscale_url | urlsplit('hostname')) if headscale_tls == 'acme' else '' }}"
+  tls_letsencrypt_cache_dir: /var/lib/headscale/cache
+  tls_letsencrypt_challenge_type: TLS-ALPN-01
+  tls_cert_path: "{{ '/run/secrets/tls-cert' if headscale_tls == 'files' else '' }}"
+  tls_key_path: "{{ '/run/secrets/tls-key' if headscale_tls == 'files' else '' }}"
+  log:
+    level: info
+    format: text
+  policy:
+    mode: file
+    path: /etc/headscale/policy.hujson
+  dns:
+    magic_dns: true
+    base_domain: vpn.internal
+    override_local_dns: false
+    nameservers:
+      global: []
+      split: {}
+    search_domains: []
+    extra_records: []
+  unix_socket: /var/run/headscale/headscale.sock
+  unix_socket_permission: "0770"
+
+_headscale_distribution: "{{ ansible_facts.distribution | lower }}"
+_headscale_server_cli: docker compose --project-name headscale exec -T headscale headscale

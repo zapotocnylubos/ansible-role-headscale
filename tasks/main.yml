@@ -1,0 +1,35 @@
+---
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - headscale_url is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$')
+      - headscale_tls in ['acme', 'files', 'proxy']
+      - headscale_tls != 'files' or (headscale_tls_cert | length > 0 and headscale_tls_key | length > 0)
+      - headscale_host_label is match(_headscale_label_pattern)
+      - headscale_tags is not string and headscale_tags | length > 0
+      - headscale_tags | reject('match', _headscale_tag_pattern) | list | length == 0
+      - headscale_users is not string
+      - headscale_users | reject('match', '^[a-z0-9][a-z0-9._-]*[a-z0-9]$') | list | length == 0
+      - headscale_grants is not string
+      - _headscale_server_host | length > 0
+      - _headscale_clients | map(attribute='label') | unique | length == _headscale_clients | length
+    fail_msg: >-
+      headscale_url is the server's https address; headscale_tls is acme, files (with headscale_tls_cert and
+      headscale_tls_key) or proxy; each host has a unique headscale_host_label (lowercase letters, digits, dashes) and
+      tags such as tag:server; one inventory host has headscale_server: true.
+    quiet: true
+  when: headscale_server | bool or headscale_client | bool
+
+- name: Run the server
+  ansible.builtin.include_tasks: server.yml
+  when: headscale_server | bool
+
+- name: Join the network
+  ansible.builtin.include_tasks: client.yml
+  when: headscale_client | bool
+
+- name: Leave the network
+  ansible.builtin.include_tasks: client_remove.yml
+  when:
+    - headscale_client_remove | bool
+    - not headscale_client | bool

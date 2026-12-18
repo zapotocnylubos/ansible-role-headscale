@@ -1,0 +1,63 @@
+# {{ ansible_managed }}
+name: {{ _headscale_project }}
+
+services:
+  headscale:
+    image: docker.io/headscale/headscale:{{ headscale_version }}
+    restart: unless-stopped
+    command:
+      - serve
+    cap_add:
+      - NET_BIND_SERVICE
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    # The coordination port and the relay's STUN port, which clients reach from anywhere.
+    ports:
+{% if headscale_tls == 'proxy' %}
+      - 127.0.0.1:8080:8080
+{% else %}
+      - 443:443
+{% endif %}
+      - 3478:3478/udp
+      - 127.0.0.1:9090:9090
+    volumes:
+      - ./config:/etc/headscale:ro
+      - data:/var/lib/headscale
+    tmpfs:
+      - /var/run/headscale
+{% if headscale_tls == 'files' %}
+    secrets:
+      - tls-cert
+      - tls-key
+{% endif %}
+    healthcheck:
+      test:
+        - CMD
+        - headscale
+        - health
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  data:
+{% if headscale_tls == 'files' %}
+
+secrets:
+  tls-cert:
+    file: /etc/compose-app/{{ _headscale_project }}/tls.crt
+  tls-key:
+    file: /etc/compose-app/{{ _headscale_project }}/tls.key
+{% endif %}

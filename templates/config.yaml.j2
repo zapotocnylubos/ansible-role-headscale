@@ -1,0 +1,2 @@
+# {{ ansible_managed }}
+{{ _headscale_config | combine(headscale_config_overrides, recursive=true) | to_nice_yaml(indent=2, width=120) }}
