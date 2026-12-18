@@ -181,7 +181,7 @@
       ansible.builtin.command: "{{ playbook }} --limit vpn --extra-vars headscale_version=0.27.0"
       register: verify_downgrade
       changed_when: false
-      failed_when: verify_downgrade.rc == 0 or verify_downgrade.stdout is not search('never back')
+      failed_when: verify_downgrade.rc == 0 or (verify_downgrade.stdout ~ verify_downgrade.stderr) is not search('never back')
 
 - name: Verify that a host leaving the inventory loses its node, but not in a run with --limit
   hosts: vpn
