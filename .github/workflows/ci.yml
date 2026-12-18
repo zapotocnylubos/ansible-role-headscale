@@ -44,6 +44,6 @@ jobs:
       - name: Show the hosts' journals
         if: failure()
         run: |
-          for host in compose-app-trixie compose-app-noble; do
+          for host in headscale-vpn headscale-alpha headscale-beta; do
             docker exec "$host" journalctl --no-pager -n 200 || true
           done

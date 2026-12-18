@@ -3,7 +3,7 @@ name: {{ _headscale_project }}
 
 services:
   headscale:
-    image: docker.io/headscale/headscale:{{ headscale_version }}
+    image: headscale/headscale:{{ headscale_version }}
     restart: unless-stopped
     command:
       - serve

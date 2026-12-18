@@ -1,0 +1,85 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Headscale's image, which goes forward one minor version at a time",
+      "managerFilePatterns": [
+        "/^defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "headscale_version: (?<currentValue>[0-9.]+)"
+      ],
+      "depNameTemplate": "headscale/headscale",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Tailscale, read from Tailscale's apt repository",
+      "managerFilePatterns": [
+        "/^defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "headscale_tailscale_version: (?<currentValue>[0-9.]+)"
+      ],
+      "depNameTemplate": "tailscale",
+      "datasourceTemplate": "deb",
+      "versioningTemplate": "deb",
+      "registryUrlTemplate": "https://pkgs.tailscale.com/stable/debian?suite=trixie&components=main&binaryArch=amd64"
+    },
+    {
+      "customType": "regex",
+      "description": "The release the README tells people to install",
+      "managerFilePatterns": [
+        "/^README\\.md$/"
+      ],
+      "matchStrings": [
+        "src: git\\+https://github\\.com/zapotocnylubos/ansible-role-headscale\\.git\\n\\s+version: (?<currentValue>v[0-9.]+)"
+      ],
+      "depNameTemplate": "zapotocnylubos/ansible-role-headscale",
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The roles the server and the tests use",
+      "managerFilePatterns": [
+        "/^requirements\\.yml$/",
+        "/^README\\.md$/"
+      ],
+      "matchStrings": [
+        "src: git\\+https://github\\.com/(?<depName>zapotocnylubos/ansible-role-(compose-app|docker))\\.git\\n\\s+version: (?<currentValue>v[0-9.]+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Headscale migrates its database: one minor version at a time, each its own pull request",
+      "matchDepNames": [
+        "headscale/headscale"
+      ],
+      "separateMinorPatch": true,
+      "separateMultipleMinor": true
+    },
+    {
+      "description": "The tools only lint and test; batch their updates weekly",
+      "matchManagers": [
+        "pip_requirements",
+        "pip-compile",
+        "github-actions"
+      ],
+      "groupName": "tooling",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    }
+  ]
+}

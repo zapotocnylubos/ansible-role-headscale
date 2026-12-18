@@ -2,6 +2,11 @@
 # A server with Docker inside, which also joins its own network, and two clients, each a Debian 13 container booted
 # with systemd, on a network of their own. A throwaway CA signs the server's certificate for hs.test, which every host
 # trusts: Tailscale needs HTTPS to reconnect. Docker inside a container needs real Docker underneath.
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+    force: true
 ansible:
   cfg:
     defaults:
