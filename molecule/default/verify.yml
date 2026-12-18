@@ -28,7 +28,7 @@
   become: true
   gather_facts: false
   vars:
-    cli: docker compose --project-name headscale exec -T headscale headscale
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
   tasks:
     - name: Read the nodes and the users
       ansible.builtin.shell: "{{ cli }} nodes list --output json; echo '---'; {{ cli }} users list --output json"
@@ -122,7 +122,7 @@
     ANSIBLE_FORCE_COLOR: "false"
     ANSIBLE_NOCOLOR: "true"
   vars:
-    cli: docker compose --project-name headscale exec -T headscale headscale
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
     scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
     playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
   tasks:
@@ -191,7 +191,7 @@
     ANSIBLE_FORCE_COLOR: "false"
     ANSIBLE_NOCOLOR: "true"
   vars:
-    cli: docker compose --project-name headscale exec -T headscale headscale
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
     scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
     playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
   tasks:

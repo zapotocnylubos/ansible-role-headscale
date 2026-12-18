@@ -6,6 +6,8 @@ services:
     image: headscale/headscale:{{ headscale_version }}
     restart: unless-stopped
     command:
+      - --config
+      - /etc/headscale/config.yml
       - serve
     cap_add:
       - NET_BIND_SERVICE
@@ -37,6 +39,8 @@ services:
       test:
         - CMD
         - headscale
+        - --config
+        - /etc/headscale/config.yml
         - health
       interval: 10s
       timeout: 5s

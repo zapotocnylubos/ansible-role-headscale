@@ -1,0 +1,79 @@
+---
+argument_specs:
+  main:
+    short_description: A private network on Headscale that hosts join with a tag.
+    description:
+      - One host runs Headscale as a Compose stack; every host joins with the Tailscale client and a tag. The policy
+        grants nothing but what the other roles need, and the grants you write.
+    options:
+      headscale_server:
+        type: bool
+        default: false
+        description: This host runs Headscale.
+      headscale_client:
+        type: bool
+        default: false
+        description: This host joins the network.
+      headscale_url:
+        type: str
+        default: ""
+        description: The server's https address, which every client logs in to.
+      headscale_tls:
+        type: str
+        default: acme
+        choices:
+          - acme
+          - files
+          - proxy
+        description: How the server gets its certificate.
+      headscale_tls_cert:
+        type: str
+        default: ""
+        description: The certificate, PEM, for files.
+      headscale_tls_key:
+        type: str
+        default: ""
+        description: The key, PEM, for files.
+      headscale_acme_email:
+        type: str
+        default: ""
+        description: For Let's Encrypt, optional.
+      headscale_users:
+        type: list
+        elements: str
+        default: []
+        description: People, each with their own devices and SSH on every server.
+      headscale_grants:
+        type: list
+        elements: dict
+        default: []
+        description: Who reaches what, in Tailscale's grants syntax.
+      headscale_tags:
+        type: list
+        elements: str
+        default:
+          - tag:server
+        description: This host's tags.
+      headscale_host_label:
+        type: str
+        description: The host's name in the network; the inventory name when not set.
+      headscale_clients_group:
+        type: str
+        default: all
+        description: The hosts the server knows; tagged nodes of other hosts are removed.
+      headscale_client_remove:
+        type: bool
+        default: false
+        description: Leave the network and remove Tailscale, with headscale_client false.
+      headscale_config_overrides:
+        type: dict
+        default: {}
+        description: Headscale's settings, merged over the role's own.
+      headscale_version:
+        type: str
+        default: 0.29.8
+        description: Headscale's image tag, one minor version at a time.
+      headscale_tailscale_version:
+        type: str
+        default: 1.106.6
+        description: The Tailscale client's version.

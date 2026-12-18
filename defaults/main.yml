@@ -42,7 +42,7 @@ headscale_clients_group: all
 # Leave the network and remove Tailscale from this host (with headscale_client: false).
 headscale_client_remove: false
 
-# Headscale's settings, merged over the role's own (templates/config.yaml.j2).
+# Headscale's settings, merged over the role's own (templates/config.yml.j2).
 headscale_config_overrides: {}
 
 # Exact versions. Headscale is upgraded one minor version at a time.

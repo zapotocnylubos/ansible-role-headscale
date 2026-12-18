@@ -1,16 +1,16 @@
 ---
 - name: List the devices of {{ headscale_former.name }}
   ansible.builtin.command: >-
-    docker compose --project-name {{ _headscale_project }} exec -T headscale
-    headscale nodes list --user {{ headscale_former.name | quote }} --output json
+    {{ _headscale_server_cli }}
+    nodes list --user {{ headscale_former.name | quote }} --output json
   register: headscale_former_nodes
   changed_when: false
   check_mode: false
 
 - name: Remove the devices of {{ headscale_former.name }}
   ansible.builtin.command: >-
-    docker compose --project-name {{ _headscale_project }} exec -T headscale
-    headscale nodes delete --identifier {{ item.id }} --force
+    {{ _headscale_server_cli }}
+    nodes delete --identifier {{ item.id }} --force
   loop: "{{ headscale_former_nodes.stdout | default('[]', true) | from_json | default([], true) }}"
   loop_control:
     label: "{{ item.given_name | default(item.name | default(item.id)) }}"
@@ -19,7 +19,7 @@
 
 - name: Remove the user, {{ headscale_former.name }}
   ansible.builtin.command: >-
-    docker compose --project-name {{ _headscale_project }} exec -T headscale
-    headscale users destroy --identifier {{ headscale_former.id }} --force
+    {{ _headscale_server_cli }}
+    users destroy --identifier {{ headscale_former.id }} --force
   changed_when: true
   when: not ansible_check_mode

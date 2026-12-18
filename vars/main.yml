@@ -137,4 +137,5 @@ _headscale_config:
   unix_socket_permission: "0770"
 
 _headscale_distribution: "{{ ansible_facts.distribution | lower }}"
-_headscale_server_cli: docker compose --project-name headscale exec -T headscale headscale
+# The settings file is config.yml, not the config.yaml Headscale looks for by default, so every command names it.
+_headscale_server_cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml

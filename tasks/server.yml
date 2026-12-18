@@ -36,8 +36,8 @@
 
 - name: Write Headscale's settings
   ansible.builtin.template:
-    src: config.yaml.j2
-    dest: "{{ _headscale_dir }}/config/config.yaml"
+    src: config.yml.j2
+    dest: "{{ _headscale_dir }}/config/config.yml"
     owner: root
     group: root
     mode: "0644"
@@ -108,7 +108,7 @@
     - name: Check the new policy
       ansible.builtin.command: >-
         docker compose --project-name {{ _headscale_project }} exec -T headscale
-        headscale policy check --file /etc/headscale/policy.next.hujson
+        headscale --config /etc/headscale/config.yml policy check --file /etc/headscale/policy.next.hujson
       changed_when: false
 
     - name: Put the new policy in force

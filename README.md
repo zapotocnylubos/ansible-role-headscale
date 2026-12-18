@@ -1,0 +1,235 @@
+# Ansible role: headscale
+
+[![CI](https://github.com/zapotocnylubos/ansible-role-headscale/actions/workflows/ci.yml/badge.svg)](https://github.com/zapotocnylubos/ansible-role-headscale/actions/workflows/ci.yml)
+
+A private network for your servers and the people who run them, on [Headscale](https://headscale.net), from one
+server to a fleet. One host runs the coordination server. Every other host joins with a tag. Nothing reaches anything
+until a grant allows it. The other roles of the family use it: SSH reached only over the network, monitoring agents
+pushing to the center, backup clients reaching the store.
+
+- **Server** on one host: Headscale as a Compose stack, deployed by
+  [`zapotocnylubos.compose_app`](https://github.com/zapotocnylubos/ansible-role-compose-app), with its own relay
+  (DERP) for clients that cannot reach each other directly.
+- **Clients** on every host, the server too: the Tailscale client, the one Headscale works with, joined with a tag.
+
+## What you get
+
+- **Closed by default.** The policy grants nothing but three exceptions the other roles need:
+  - every server to the monitoring center's ingest port;
+  - every server to the backup store's port;
+  - every person in `headscale_users` to SSH on every server.
+
+  Anything else is a grant you write, in Tailscale's grants syntax.
+- **Servers join on their own and never expire.**
+  - Each host joins with a key made for it alone: usable once, for ten minutes, with exactly its tags.
+  - Tagged nodes never expire, so no server falls off the network unattended. People's devices log in again after
+    180 days.
+- **The inventory is the source of truth.**
+  - A host's tags changed in the inventory are changed on the server, without the host joining again.
+  - A host gone from the inventory loses its node. A person dropped from `headscale_users` loses their devices.
+  - A run with `--limit` never removes anything.
+- **A policy is checked before it is used.** Headscale refuses a bad policy when it reloads, but says so only in its
+  log, so the role has the running server check it first. A rejected policy leaves the one in force untouched.
+- **Safe upgrades.**
+  - Headscale moves forward one minor version at a time and never back, and the role refuses anything else.
+  - Before every change the server's data is dumped: the database and the keys that identify it to every client.
+- Pinned versions, updated by Renovate. Safe to run again, and check mode reports no change on a host nobody
+  touched.
+
+## Requirements
+
+- Debian 12 or 13, or Ubuntu 24.04.
+- On the server: Docker with the Compose plugin, for example from
+  [`zapotocnylubos.docker`](https://github.com/zapotocnylubos/ansible-role-docker). A DNS name for it, and these
+  ports reachable from every client: 443/tcp (TLS) and 3478/udp (the relay's STUN).
+- HTTPS. Tailscale clients need it to reconnect after the server restarts, and the relay needs it at all.
+
+## Install
+
+```yaml
+# requirements.yml
+roles:
+  - name: zapotocnylubos.headscale
+    src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
+    version: v1.0.0
+  - name: zapotocnylubos.compose_app
+    src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
+    version: v1.0.0
+collections:
+  - name: community.docker
+    version: 5.4.2
+```
+
+## Quick start
+
+Set the variables **in inventory** (`group_vars`, `host_vars`), not as role parameters. The server builds its policy
+from every client's tags through `hostvars`, so a run with `--limit` still knows the whole network.
+
+```yaml
+# group_vars/all.yml: every host joins
+headscale_client: true
+headscale_url: https://vpn.example.com
+headscale_users:
+  - alice
+```
+
+```yaml
+# host_vars/vpn.yml: one host runs the server
+headscale_server: true
+headscale_acme_email: admin@example.com   # optional
+```
+
+```yaml
+# host_vars/db.yml: tags say what a host is, and grants what may reach it
+headscale_tags:
+  - tag:db
+```
+
+```yaml
+# group_vars/all.yml, continued
+headscale_grants:
+  - src:
+      - tag:web
+    dst:
+      - tag:db
+    ip:
+      - tcp:5432
+```
+
+```yaml
+# playbook.yml
+- name: Network
+  hosts: all
+  become: true
+  roles:
+    - zapotocnylubos.headscale
+```
+
+**People's devices** join by hand, the one manual step: install the Tailscale client, run
+`tailscale up --login-server https://vpn.example.com`, and approve the device on the server with the command it shows:
+
+```sh
+docker compose --project-name headscale exec headscale headscale auth register --user alice --auth-id <ID>
+```
+
+## Options
+
+| Variable                   | Default          | What it does                                                          |
+| -------------------------- | ---------------- | --------------------------------------------------------------------- |
+| `headscale_server`         | `false`          | This host runs Headscale.                                             |
+| `headscale_client`         | `false`          | This host joins the network.                                          |
+| `headscale_url`            | required         | The server's https address.                                          |
+| `headscale_tls`            | `acme`           | `acme` (Let's Encrypt, by Headscale), `files` (your certificate), `proxy` (a proxy in front). |
+| `headscale_tls_cert`, `headscale_tls_key` | `""` | The certificate and key, PEM, for `files`. The key in Vault.   |
+| `headscale_acme_email`     | `""`             | For Let's Encrypt, optional.                                          |
+| `headscale_users`          | `[]`             | People, each with their own devices and SSH on every server.          |
+| `headscale_grants`         | `[]`             | Who reaches what, in Tailscale's grants syntax.                       |
+| `headscale_tags`           | `[tag:server]`   | This host's tags.                                                     |
+| `headscale_host_label`     | inventory name   | The host's name in the network: lowercase, digits, dashes; unique.    |
+| `headscale_clients_group`  | `all`            | The hosts the server knows; tagged nodes of other hosts are removed.  |
+| `headscale_client_remove`  | `false`          | Leave the network and remove Tailscale (with `headscale_client: false`). |
+| `headscale_config_overrides` | `{}`           | Headscale's settings, merged over the role's own.                     |
+| `headscale_version`, `headscale_tailscale_version` | pinned | Exact versions.                                          |
+
+The host with `monitoring_center: true` gets `tag:monitoring-center`, and the one with `backup_store: true` gets
+`tag:backup-store`; the exceptions above grant on those tags.
+
+## Recipes
+
+**Narrow SSH to the network**, with
+[`zapotocnylubos.baseline`](https://github.com/zapotocnylubos/ansible-role-baseline), in this order:
+
+1. Apply this role, so every host has joined and the people in `headscale_users` may reach SSH.
+2. Switch `ansible_host` to each host's address in the network (`tailscale ip -4` on it, or its name under
+   `vpn.internal` on a device that resolves it).
+3. Set `baseline_ssh_from: [tailscale0]` and apply the baseline. Its firewall rolls back by itself if Ansible cannot
+   connect again.
+
+**The way in when the network is down.** SSH then reaches no host, the server included. Keep a way in that does not
+depend on it:
+- the provider's or hypervisor's console;
+- or SSH on the server from your own addresses, on a port other than 22 (`baseline_ssh_from: [tailscale0, 203.0.113.7/32]`).
+
+While the server is down, connected hosts mostly keep reaching each other directly. New joins and relayed connections
+wait for it.
+
+**Open the server's ports** with the baseline role:
+
+```yaml
+baseline_firewall_open:
+  - port: 443
+  - port: 3478
+    proto: udp
+```
+
+Clients may also open `41641/udp`: faster direct connections, not required.
+
+**Behind a proxy** (`headscale_tls: proxy`): Headscale listens on `127.0.0.1:8080`. The proxy must pass the
+connection upgrade Tailscale clients make with a POST and `Upgrade: tailscale-control-protocol`, and keep long-lived
+connections open. Cloudflare's proxy does not. The relay is served on the same address; STUN (3478/udp) is reached
+directly.
+
+**Back it up** with [`zapotocnylubos.backup`](https://github.com/zapotocnylubos/ansible-role-backup). Take the keys
+along with the database: without them every client has to join again.
+
+```yaml
+backup_jobs:
+  - name: headscale
+    command: >-
+      cd /srv/headscale && docker cp "$(docker compose ps --all --quiet headscale)":/var/lib/headscale/. - > "$BACKUP_DIR/headscale.tar"
+```
+
+**Watch it** with [`zapotocnylubos.monitoring`](https://github.com/zapotocnylubos/ansible-role-monitoring): Headscale's
+metrics are on `http://127.0.0.1:9090/metrics` (add them to `monitoring_agent_scrape_targets` on the server), and
+`https://vpn.example.com/health` is a good uptime check, which also alerts before the certificate expires.
+
+## Upgrading and rolling back
+
+Raise `headscale_version` by one minor version at a time, to the latest patch of each, as Headscale asks. Renovate
+proposes each step as a pull request of its own. Before the change the role dumps the server's data to
+`/var/backups/compose-app/headscale/`.
+
+Going back is restoring that dump, since Headscale migrates its database on the way up:
+
+```sh
+cd /srv/headscale
+docker compose stop headscale
+zstd -dc /var/backups/compose-app/headscale/<dump>.zst \
+  | docker run --rm -i -v headscale_data:/data alpine sh -c 'find /data -mindepth 1 -delete && tar -x -C /data'
+```
+
+Then pin the previous version in the inventory and apply.
+
+## Good to know
+
+- **Why a Compose stack:** the server runs the same way as every other stack of the family, with the same dump,
+  health wait and drift check. Docker's own upgrades stop it for a few minutes, in a window you choose.
+- **TLS in the stack:** with `acme` or `files`, Headscale ends TLS itself, not a proxy in front.
+- **Client DNS is left alone** (`--accept-dns=false`), so a server keeps resolving names when the network is down.
+  Names under `vpn.internal` work on people's devices that accept the network's DNS.
+- **The policy** is written to `/srv/headscale/config/policy.hujson`. Tags are owned by nobody: only the role assigns
+  them, with the keys it makes.
+
+## Development
+
+```sh
+bin/setup                   # the pinned tools in .venv, the collections, and the roles it uses
+.venv/bin/yamllint .
+.venv/bin/ansible-lint
+.venv/bin/molecule test     # a server with Docker inside and two clients: needs Docker
+```
+
+Molecule runs a server, which joins its own network, and two clients, each a Debian 13 container with systemd. A
+throwaway CA signs the server's certificate. The tests cover:
+- the nodes and their tags, and that tagged nodes never expire;
+- a client denied by default, then a grant that opens exactly its port;
+- a tag change without joining again, and a removed user;
+- the dump before a change, with the keys in it;
+- a refused downgrade;
+- a host gone from the inventory losing its node, but not in a run with `--limit`;
+- a client leaving the network;
+- idempotence, and check mode finding nothing.
+
+## License
+
+MIT

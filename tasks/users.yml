@@ -1,6 +1,6 @@
 ---
 - name: List the users
-  ansible.builtin.command: docker compose --project-name {{ _headscale_project }} exec -T headscale headscale users list --output json
+  ansible.builtin.command: "{{ _headscale_server_cli }} users list --output json"
   register: headscale_users_list
   changed_when: false
   check_mode: false
@@ -10,7 +10,7 @@
     headscale_users_present: "{{ headscale_users_list.stdout | default('[]', true) | from_json | default([], true) }}"
 
 - name: Create the users
-  ansible.builtin.command: docker compose --project-name {{ _headscale_project }} exec -T headscale headscale users create {{ item | quote }}
+  ansible.builtin.command: "{{ _headscale_server_cli }} users create {{ item | quote }}"
   loop: "{{ headscale_users | difference(headscale_users_present | map(attribute='name') | list) }}"
   changed_when: true
   when: not ansible_check_mode

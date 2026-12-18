@@ -2,15 +2,15 @@
 # A tagged node whose host left the inventory keeps every access its tags grant until it is removed. Never in a run with
 # --limit, which sees only part of the inventory; the next full run removes it.
 - name: List the nodes
-  ansible.builtin.command: docker compose --project-name {{ _headscale_project }} exec -T headscale headscale nodes list --output json
+  ansible.builtin.command: "{{ _headscale_server_cli }} nodes list --output json"
   register: headscale_nodes_list
   changed_when: false
   check_mode: false
 
 - name: Remove the tagged nodes of hosts no longer in the inventory
   ansible.builtin.command: >-
-    docker compose --project-name {{ _headscale_project }} exec -T headscale
-    headscale nodes delete --identifier {{ item.id }} --force
+    {{ _headscale_server_cli }}
+    nodes delete --identifier {{ item.id }} --force
   loop: >-
     {{ headscale_nodes_list.stdout | default('[]', true) | from_json | default([], true)
        | selectattr('tags', 'defined') | rejectattr('tags', 'equalto', None) | rejectattr('tags', 'equalto', [])
