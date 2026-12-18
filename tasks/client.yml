@@ -5,6 +5,15 @@
       - min
   when: ansible_facts.distribution is not defined
 
+- name: Check that the server knows this host
+  ansible.builtin.assert:
+    that:
+      - _headscale_this_client | length > 0
+    fail_msg: >-
+      {{ inventory_hostname }} has headscale_client set but is not in headscale_clients_group
+      ({{ headscale_clients_group }}), so the server makes no key for it and would remove its node.
+    quiet: true
+
 - name: Install Tailscale's signing key
   ansible.builtin.copy:
     src: tailscale.gpg

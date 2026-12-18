@@ -195,12 +195,12 @@
     scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
     playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
   tasks:
-    - name: Apply with beta outside the clients' group, limited to the server
+    - name: Apply with beta no longer a client, limited to the server
       delegate_to: localhost
       become: false
       ansible.builtin.command: >-
         {{ playbook }} --limit vpn --extra-vars @{{ scenario }}/beta-cache.yml
-        --extra-vars '{"headscale_users": [], "headscale_clients_group": "without_beta"}'
+        --extra-vars '{"headscale_users": [], "molecule_beta_client": false}'
       changed_when: true
 
     - name: Read the nodes after the limited run
@@ -208,12 +208,12 @@
       register: verify_limited
       changed_when: false
 
-    - name: Apply with beta outside the clients' group
+    - name: Apply with beta no longer a client
       delegate_to: localhost
       become: false
       ansible.builtin.command: >-
         {{ playbook }} --extra-vars @{{ scenario }}/beta-cache.yml
-        --extra-vars '{"headscale_users": [], "headscale_clients_group": "without_beta"}'
+        --extra-vars '{"headscale_users": [], "molecule_beta_client": false}'
       changed_when: true
 
     - name: Read the nodes after the full run

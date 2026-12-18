@@ -11,11 +11,6 @@ all:
     headscale_users:
       - alice
   children:
-    # The clients' group of a run where beta has left the inventory.
-    without_beta:
-      hosts:
-        vpn:
-        alpha:
     hosts_under_test:
       vars:
         # On the group, not on all: the implicit localhost that delegated tasks run on must stay local.
@@ -35,5 +30,7 @@ all:
         beta:
           container_name: headscale-beta
           container_ip: 10.89.95.12
+          # A test leaves beta out of the network this way, as a host dropped from it would be.
+          headscale_client: "{{ molecule_beta_client | default(true) }}"
           # Changed by the tests through an extra variable, which reaches every host: this one alone uses it.
           headscale_tags: "{{ molecule_beta_tags | default(['tag:db']) }}"
