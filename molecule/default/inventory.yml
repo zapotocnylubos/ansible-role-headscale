@@ -32,6 +32,8 @@ all:
           container_ip: 10.89.95.12
           # A test leaves beta out of the network this way, as a host dropped from it would be.
           headscale_client: "{{ molecule_beta_client | default(true) }}"
+          # Changed by the tests through an extra variable, which reaches every host: this one alone uses it.
+          headscale_tags: "{{ molecule_beta_tags | default(['tag:db']) }}"
         # Ubuntu 24.04; a test wipes its Tailscale state, as a reinstall would.
         gamma:
           container_name: headscale-gamma
@@ -45,5 +47,3 @@ all:
           container_ip: 10.89.95.14
           molecule_image: debian:12
           headscale_host_label: "{{ molecule_delta_label | default('delta') }}"
-          # Changed by the tests through an extra variable, which reaches every host: this one alone uses it.
-          headscale_tags: "{{ molecule_beta_tags | default(['tag:db']) }}"
