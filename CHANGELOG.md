@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-18)
 
 - A Headscale server as a Compose stack, deployed by the compose_app role, with its own relay, TLS by Let's Encrypt,
   your certificate or a proxy, and a dump of its database and keys before every change.
