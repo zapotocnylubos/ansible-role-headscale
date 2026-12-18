@@ -34,8 +34,8 @@
   ansible.builtin.apt:
     name: tailscale={{ headscale_tailscale_version }}
     state: present
+    # Refreshed whenever the repository was just added: cache_valid_time would skip that within the hour.
     update_cache: "{{ headscale_tailscale_source is changed }}"
-    cache_valid_time: 3600
     allow_downgrade: true
   # In check mode on a new host, the repository is not in apt's lists yet.
   when: not (ansible_check_mode and headscale_tailscale_source is changed)
