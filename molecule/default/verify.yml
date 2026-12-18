@@ -134,12 +134,12 @@
       register: verify_beta_before
       changed_when: false
 
-    # beta's tags change and alice leaves; the server's settings change too, so a dump is taken first.
-    - name: Apply with beta as a cache, without alice, and another log level
+    # beta's tags change and bob replaces alice; the server's settings change too, so a dump is taken first.
+    - name: Apply with beta as a cache, bob instead of alice, and another log level
       delegate_to: localhost
       become: false
       ansible.builtin.command: >-
-        {{ playbook }} --extra-vars '{"headscale_users": [], "headscale_config_overrides": {"log": {"level": "debug"}}}'
+        {{ playbook }} --extra-vars '{"headscale_users": ["bob"], "headscale_config_overrides": {"log": {"level": "debug"}}}'
         --extra-vars @{{ scenario }}/beta-cache.yml
       changed_when: true
 
@@ -170,7 +170,7 @@
           - (nodes | selectattr('given_name', 'equalto', 'beta') | first).tags == ['tag:cache']
           # Not joined again: the same node key.
           - (verify_beta_after.stdout | from_json).Self.PublicKey == (verify_beta_before.stdout | from_json).Self.PublicKey
-          - users | length == 0
+          - users | map(attribute='name') | list == ['bob']
           # The dump holds the database and the keys that identify the server to every client.
           - dump is search('noise_private.key')
           - dump is search('db.sqlite')
@@ -261,7 +261,7 @@
       become: false
       ansible.builtin.command: >-
         {{ playbook }} --limit vpn --extra-vars @{{ scenario }}/beta-cache.yml
-        --extra-vars '{"headscale_users": [], "molecule_beta_client": false}'
+        --extra-vars '{"molecule_beta_client": false}'
       changed_when: true
 
     - name: Read the nodes after the limited run
@@ -274,7 +274,7 @@
       become: false
       ansible.builtin.command: >-
         {{ playbook }} --extra-vars @{{ scenario }}/beta-cache.yml
-        --extra-vars '{"headscale_users": [], "molecule_beta_client": false}'
+        --extra-vars '{"molecule_beta_client": false}'
       changed_when: true
 
     - name: Read the nodes after the full run
