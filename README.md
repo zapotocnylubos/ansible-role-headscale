@@ -181,7 +181,9 @@ directly.
 itself, with `acme` or `files`; Let's Encrypt's TLS-ALPN-01 works through such a router. Set `headscale_https_port: ""`,
 and route the server's name to `headscale-headscale-1:443` on the stack's network, `headscale`, without the PROXY protocol, which
 Headscale does not read: it then sees the router's address, not the clients'. STUN (3478/udp) is still reached
-directly.
+directly. The server is reachable only once the router runs, so on a host that is also a client, join it on the run
+after the router's first: apply once with `headscale_client: false`, then as usual. Otherwise its first join waits
+for a server it cannot reach yet.
 
 **Back it up** with [`zapotocnylubos.backup`](https://github.com/zapotocnylubos/ansible-role-backup). Take the keys
 along with the database: without them every client has to join again.
