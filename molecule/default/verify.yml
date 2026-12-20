@@ -55,6 +55,49 @@
         fail_msg: "{{ verify_server.stdout }}"
         quiet: true
 
+# A run that stopped between putting the policy in force and the reload leaves the marker, and the next run reloads.
+- name: Verify that a reload a run did not finish is done by the next
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+  tasks:
+    - name: Leave a reload undone, with the policy already in force
+      ansible.builtin.shell: >-
+        cmp --silent /srv/headscale/config/policy.next.hujson /srv/headscale/config/policy.hujson
+        && touch /srv/headscale/.reload-pending && date -u +%Y-%m-%dT%H:%M:%SZ
+      register: verify_reload_since
+      changed_when: true
+
+    - name: Apply
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml --limit vpn
+      register: verify_reload_run
+      changed_when: true
+
+    - name: Read the marker and the server's log since
+      ansible.builtin.shell: >-
+        test -e /srv/headscale/.reload-pending && echo pending;
+        docker logs --since {{ verify_reload_since.stdout | trim }} headscale-headscale-1 2>&1
+      register: verify_reload_after
+      changed_when: false
+
+    - name: Check that the policy was reloaded and the marker is gone
+      ansible.builtin.assert:
+        that:
+          - >-
+            verify_reload_run.stdout is search('Reload the policy\\][^\\n]*\\n+changed: \\[vpn\\]')
+          - verify_reload_after.stdout is not search('^pending', multiline=True)
+          - verify_reload_after.stdout is search('(?i)sighup')
+        fail_msg: "{{ verify_reload_after.stdout_lines[-20:] }} {{ verify_reload_run.stdout_lines[-30:] }}"
+        quiet: true
+
 - name: Verify that nothing reaches anything by default, and that a grant opens exactly its port
   hosts: alpha
   become: true
@@ -442,4 +485,28 @@
       ansible.builtin.assert:
         that:
           - verify_removed.stdout != 'installed'
+        quiet: true
+
+# Nothing in the tests left the server restarting or short of memory: past twice the health interval it is healthy.
+- name: Verify that the server stays healthy
+  hosts: vpn
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait past twice the health interval
+      ansible.builtin.wait_for:
+        timeout: 25
+
+    - name: Read the server's state
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.State.Health.Status{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}
+        {{ '{{' }}.State.OOMKilled{{ '}}' }}' headscale-headscale-1
+      register: verify_health
+      changed_when: false
+
+    - name: Check that it is healthy, never restarted nor killed for memory
+      ansible.builtin.assert:
+        that:
+          - verify_health.stdout | trim == 'healthy 0 false'
+        fail_msg: "{{ verify_health.stdout }}"
         quiet: true

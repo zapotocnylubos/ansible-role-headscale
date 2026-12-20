@@ -54,7 +54,7 @@ pushing to the center, backup clients reaching the store.
 roles:
   - name: zapotocnylubos.headscale
     src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
-    version: v1.2.0
+    version: v1.2.1
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -191,8 +191,12 @@ along with the database: without them every client has to join again.
 ```yaml
 backup_jobs:
   - name: headscale
+    # Headscale is paused during the copy, as for the role's own dump, so the database is consistent.
     command: >-
-      cd /srv/headscale && docker cp "$(docker compose ps --all --quiet headscale)":/var/lib/headscale/. - > "$BACKUP_DIR/headscale.tar"
+      cd /srv/headscale; c="$(docker compose ps --all --quiet headscale)";
+      if [ -n "$(docker compose ps --status running --quiet headscale)" ]; then
+      docker pause "$c" >/dev/null; trap 'docker unpause "$c" >/dev/null' EXIT; fi;
+      docker cp "$c":/var/lib/headscale/. - > "$BACKUP_DIR/headscale.tar"
 ```
 
 **Watch it** with [`zapotocnylubos.monitoring`](https://github.com/zapotocnylubos/ansible-role-monitoring): Headscale's
@@ -258,6 +262,7 @@ bin/setup                   # the pinned tools in .venv, the collections, and th
 Molecule runs a server with Docker inside, which joins its own network, and four clients, each a container with
 systemd (Debian 13 and 12, Ubuntu 24.04). A throwaway CA signs the server's certificate. The tests cover:
 - the nodes and their tags, and that tagged nodes never expire;
+- a policy reload left undone by a run that stopped, done by the next;
 - a client denied by default, then a grant that opens exactly its port;
 - a tag change without joining again, and a removed user;
 - the dump before a change, with the keys in it;
@@ -267,6 +272,7 @@ systemd (Debian 13 and 12, Ubuntu 24.04). A throwaway CA signs the server's cert
   keys kept, every node kept, the files handed to the server's user after the dump;
 - a host gone from the inventory losing its node, but not in a run with `--limit`;
 - a client leaving the network;
+- the server still healthy at the end, never restarted nor killed for memory;
 - idempotence, and check mode on a new host and on a converged one, finding nothing on the latter.
 
 ## License

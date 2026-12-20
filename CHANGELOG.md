@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1 (2026-12-20)
+
+- A policy reload is remembered in `/srv/headscale/.reload-pending` until it is done: a run that stopped between
+  putting the new policy in force and the reload leaves the next run to reload. On upgrade nothing changes on a running
+  host: the server is neither restarted nor recreated.
+- README: the backup recipe pauses Headscale while it copies the data, as the role's own dump does, so the copied
+  database is consistent. Update a backup job made from the old recipe.
+- Tests: a reload left undone, done by the next run; the server still healthy at the end, never restarted nor killed
+  for memory.
+
 ## 1.2.0 (2026-12-20)
 
 - The server runs as the image's non-root user, 65532, without `NET_BIND_SERVICE`; it still listens on 443 inside.

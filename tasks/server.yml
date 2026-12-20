@@ -252,6 +252,8 @@
     group: root
     mode: "0644"
 
+# A reload is remembered until it is done: a run that stops between putting the policy in force and the reload leaves
+# the next run to reload.
 - name: Compare the policy with the one in force
   ansible.builtin.command: cmp --silent {{ _headscale_dir }}/config/policy.next.hujson {{ _headscale_dir }}/config/policy.hujson
   register: headscale_policy_cmp
@@ -259,9 +261,14 @@
   failed_when: false
   check_mode: false
 
+- name: Look for a reload left to do
+  ansible.builtin.stat:
+    path: "{{ _headscale_dir }}/.reload-pending"
+  register: headscale_reload_pending
+
 - name: Apply the new policy
   when:
-    - headscale_policy_cmp.rc != 0
+    - headscale_policy_cmp.rc != 0 or headscale_reload_pending.stat.exists
     - not ansible_check_mode
   block:
     - name: Check the new policy
@@ -269,6 +276,14 @@
         docker compose --project-name {{ _headscale_project }} exec -T headscale
         headscale --config /etc/headscale/config.yml policy check --file /etc/headscale/policy.next.hujson
       changed_when: false
+
+    - name: Remember the reload
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ _headscale_dir }}/.reload-pending"
+        owner: root
+        group: root
+        mode: "0600"
 
     - name: Put the new policy in force
       ansible.builtin.copy:
@@ -282,6 +297,11 @@
     - name: Reload the policy
       ansible.builtin.command: docker compose --project-name {{ _headscale_project }} kill --signal HUP headscale
       changed_when: true
+
+    - name: Forget the reload
+      ansible.builtin.file:
+        path: "{{ _headscale_dir }}/.reload-pending"
+        state: absent
 
 # In check mode on a new host there is no server yet to ask.
 - name: Manage the users
