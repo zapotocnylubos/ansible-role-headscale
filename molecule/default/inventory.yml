@@ -19,16 +19,16 @@ all:
         headscale_client: true
       hosts:
         vpn:
-          container_name: headscale-vpn
+          container_name: headscale-test-vpn
           container_ip: 10.89.95.10
           headscale_server: true
         alpha:
-          container_name: headscale-alpha
+          container_name: headscale-test-alpha
           container_ip: 10.89.95.11
           headscale_tags:
             - tag:web
         beta:
-          container_name: headscale-beta
+          container_name: headscale-test-beta
           container_ip: 10.89.95.12
           # A test leaves beta out of the network this way, as a host dropped from it would be.
           headscale_client: "{{ molecule_beta_client | default(true) }}"
@@ -36,14 +36,14 @@ all:
           headscale_tags: "{{ molecule_beta_tags | default(['tag:db']) }}"
         # Ubuntu 24.04; a test wipes its Tailscale state, as a reinstall would.
         gamma:
-          container_name: headscale-gamma
+          container_name: headscale-test-gamma
           container_ip: 10.89.95.13
           molecule_image: ubuntu:24.04
           headscale_tags:
             - tag:web
         # Debian 12; a test renames it.
         delta:
-          container_name: headscale-delta
+          container_name: headscale-test-delta
           container_ip: 10.89.95.14
           molecule_image: debian:12
           headscale_host_label: "{{ molecule_delta_label | default('delta') }}"

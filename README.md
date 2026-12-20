@@ -9,7 +9,8 @@ pushing to the center, backup clients reaching the store.
 
 - **Server** on one host: Headscale as a Compose stack, deployed by
   [`zapotocnylubos.compose_app`](https://github.com/zapotocnylubos/ansible-role-compose-app), with its own relay
-  (DERP) for clients that cannot reach each other directly.
+  (DERP) for clients that cannot reach each other directly. It runs as the image's non-root user, 65532, with no
+  capabilities and a read-only filesystem.
 - **Clients** on every host, the server too: the Tailscale client, the one Headscale works with, joined with a tag.
 
 ## What you get
@@ -53,7 +54,7 @@ pushing to the center, backup clients reaching the store.
 roles:
   - name: zapotocnylubos.headscale
     src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
-    version: v1.1.0
+    version: v1.2.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -209,9 +210,29 @@ cd /srv/headscale
 docker compose stop headscale
 zstd -dc /var/backups/compose-app/headscale/<dump>.zst \
   | docker run --rm -i -v headscale_data:/data alpine sh -c 'find /data -mindepth 1 -delete && tar -x -C /data'
+echo <the previous version> > /srv/headscale/.version
 ```
 
-Then pin the previous version in the inventory and apply.
+Then pin the previous version in the inventory and apply: the role refuses to go back from the version in `.version`,
+which is why it is rewritten. On a new host, apply the role once before restoring, so that `headscale_data` exists with
+Compose's labels: the role refuses a volume of that name that it did not make. A dump taken before the role's 1.2
+restores root's files, which the role hands to the server's user again.
+
+A change of Headscale's settings recreates the server: the control plane is away for seconds, while connected hosts
+keep reaching each other. Files in the data volume that are not the server's user's, such as those of a server that
+ran as root before this role's 1.2, are handed to it after the dump, with the server stopped. It is stopped before the
+deploy pulls the new image and starts it, so a failed pull or health wait leaves the control plane down until the next
+run that succeeds.
+
+Going back to the role's 1.1, which runs the server as root without capabilities, first hands the files back to root:
+
+```sh
+cd /srv/headscale
+docker compose stop headscale
+chown -R -h 0:0 "$(docker volume inspect --format '{{.Mountpoint}}' headscale_data)"
+```
+
+Then pin the role's 1.1 and apply.
 
 ## Good to know
 
@@ -229,19 +250,22 @@ Then pin the previous version in the inventory and apply.
 bin/setup                   # the pinned tools in .venv, the collections, and the roles it uses
 .venv/bin/yamllint .
 .venv/bin/ansible-lint
-.venv/bin/molecule test     # a server with Docker inside and two clients: needs Docker
+.venv/bin/molecule test     # a server with Docker inside and four clients: needs Docker
 ```
 
-Molecule runs a server, which joins its own network, and two clients, each a Debian 13 container with systemd. A
-throwaway CA signs the server's certificate. The tests cover:
+Molecule runs a server with Docker inside, which joins its own network, and four clients, each a container with
+systemd (Debian 13 and 12, Ubuntu 24.04). A throwaway CA signs the server's certificate. The tests cover:
 - the nodes and their tags, and that tagged nodes never expire;
 - a client denied by default, then a grant that opens exactly its port;
 - a tag change without joining again, and a removed user;
 - the dump before a change, with the keys in it;
 - a refused downgrade;
+- a reinstalled host replacing its old node, and a renamed host keeping its node;
+- the way back to the role's 1.1.0, with the files handed back to root, and the upgrade from it: the database and the
+  keys kept, every node kept, the files handed to the server's user after the dump;
 - a host gone from the inventory losing its node, but not in a run with `--limit`;
 - a client leaving the network;
-- idempotence, and check mode finding nothing.
+- idempotence, and check mode on a new host and on a converged one, finding nothing on the latter.
 
 ## License
 

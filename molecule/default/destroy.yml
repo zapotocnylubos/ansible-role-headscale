@@ -5,7 +5,9 @@
   tasks:
     - name: Remove the containers
       delegate_to: localhost
-      ansible.builtin.command: docker rm --force --volumes headscale-vpn headscale-alpha headscale-beta headscale-gamma headscale-delta
+      ansible.builtin.command: >-
+        docker rm --force --volumes headscale-test-vpn headscale-test-alpha headscale-test-beta headscale-test-gamma
+        headscale-test-delta
       changed_when: true
       failed_when: false
 

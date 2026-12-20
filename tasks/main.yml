@@ -32,7 +32,9 @@
 
 - name: Remove the nodes no current client holds
   ansible.builtin.include_tasks: stale.yml
-  when: headscale_server | bool
+  when:
+    - headscale_server | bool
+    - not (ansible_check_mode and headscale_running.stdout | length == 0)
 
 - name: Name the node after the host
   ansible.builtin.include_tasks: name.yml

@@ -1,6 +1,10 @@
 ---
 _headscale_dir: /srv/headscale
 _headscale_project: headscale
+# The server runs as the image's non-root user, distroless's nonroot; its data volume, which Compose names after the
+# project, belongs to it.
+_headscale_uid: 65532
+_headscale_volume: headscale_data
 _headscale_label_pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 _headscale_tag_pattern: '^tag:[a-z0-9][a-z0-9-]*$'
 
@@ -145,6 +149,10 @@ _headscale_config:
     extra_records: []
   unix_socket: /var/run/headscale/headscale.sock
   unix_socket_permission: "0770"
+
+# The settings file as written, whose hash in the compose file recreates the server when it changes.
+_headscale_config_yaml: >-
+  {{ _headscale_config | combine(headscale_config_overrides, recursive=true) | to_nice_yaml(indent=2, width=120) }}
 
 _headscale_distribution: "{{ ansible_facts.distribution | lower }}"
 # Every command names the settings file, rather than relying on Headscale's search for it.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 (2026-12-20)
+
+- The server runs as the image's non-root user, 65532, without `NET_BIND_SERVICE`; it still listens on 443 inside.
+  On upgrade the role dumps the data, stops the server, hands the data volume's files to that user and starts it
+  again: the control plane is away for seconds, connected hosts keep reaching each other, and every node and the
+  server's keys stay. The server is stopped before the image is pulled and started, so a failed pull or health wait
+  leaves the control plane down until the next run that succeeds. Going back to 1.1.0, which runs the server as root
+  without capabilities, takes handing the files back to root first, as the README's "Upgrading and rolling back"
+  shows.
+- Every refusal of the role's own, the network's and the new volume's included, comes before it changes anything on the
+  server.
+- A change of Headscale's settings recreates the server through a hash in the compose file, also on the run after one
+  that failed, rather than through a forced recreate of the stack.
+- `/srv/headscale/config` belongs to the group 65532, for the server to read it.
+- A Docker volume named `headscale_data` that Compose did not make for the stack is refused.
+- Tests: check mode on a new host too, the test containers named `headscale-test-*`, and the way back to 1.1.0 and the
+  upgrade from it.
+
 ## 1.1.0 (2026-12-18)
 
 - The stack's network is named `headscale`, after the stack, for a front that joins it; the old `headscale_default`

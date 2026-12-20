@@ -244,6 +244,137 @@
       ansible.builtin.command: "{{ playbook }}"
       changed_when: true
 
+# 1.1.0 ran the server as root without capabilities, so it reads only root's files: the way back hands them to root
+# first, which also leaves the data as on a host that always ran 1.1.0. This release, applied again, hands the files to
+# its user after the dump, keeping the database and the keys, so every client keeps its node.
+- name: Verify the way back to 1.1.0 and the upgrade from it
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+    release: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/headscale-1.1.0"
+    data: /var/lib/docker/volumes/headscale_data/_data
+    server_user: docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }}' headscale-headscale-1
+  tasks:
+    - name: Fetch 1.1.0
+      delegate_to: localhost
+      become: false
+      ansible.builtin.git:
+        repo: https://github.com/zapotocnylubos/ansible-role-headscale.git
+        dest: "{{ release }}"
+        version: v1.1.0
+        depth: 1
+
+    - name: Read the keys and the nodes
+      ansible.builtin.shell: >-
+        sha256sum {{ data }}/noise_private.key {{ data }}/derp_server_private.key; echo '---';
+        {{ cli }} nodes list --output json
+      register: verify_upgrade_before
+      changed_when: false
+
+    - name: Hand the data back to root, as the way back to 1.1.0 asks
+      ansible.builtin.shell: docker compose stop headscale && chown -R -h 0:0 {{ data }}
+      args:
+        chdir: /srv/headscale
+      changed_when: true
+
+    - name: Apply 1.1.0
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --extra-vars molecule_role={{ release }}"
+      changed_when: true
+
+    - name: Read the server's user and the nodes under 1.1.0
+      ansible.builtin.shell: "{{ server_user }}; echo '---'; {{ cli }} nodes list --output json"
+      register: verify_rolled_back
+      changed_when: false
+
+    - name: Check that 1.1.0 runs as root on this release's data
+      vars:
+        before: "{{ verify_upgrade_before.stdout.split('---')[1] | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - verify_rolled_back.stdout.split('---')[0] | trim in ['', '0', 'root']
+          - >-
+            (verify_rolled_back.stdout.split('---')[1] | from_json | map(attribute='node_key') | sort)
+            == (before | map(attribute='node_key') | sort)
+        fail_msg: "{{ verify_rolled_back.stdout }}"
+        quiet: true
+
+    - name: Read the newest dump
+      ansible.builtin.shell: set -o pipefail; ls -1t /var/backups/compose-app/headscale/*.zst | head -1
+      args:
+        executable: /bin/bash
+      register: verify_dump_before
+      changed_when: false
+
+    - name: Apply this release
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }}"
+      changed_when: true
+
+    - name: Read the keys, the nodes, the server's user, the files of another owner and the dump
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        sha256sum {{ data }}/noise_private.key {{ data }}/derp_server_private.key; echo '---';
+        {{ cli }} nodes list --output json; echo '---';
+        {{ server_user }}; echo '---';
+        find {{ data }} \( ! -uid 65532 -o ! -gid 65532 \) -print; echo '---';
+        dump="$(ls -1t /var/backups/compose-app/headscale/*.zst | head -1)"; echo "$dump";
+        zstd -dc "$dump" | tar -tv
+      args:
+        executable: /bin/bash
+      register: verify_upgraded
+      changed_when: false
+
+    - name: Read beta's state
+      delegate_to: beta
+      ansible.builtin.command: tailscale status --json
+      register: verify_upgrade_beta
+      changed_when: false
+
+    - name: Check the upgrade
+      vars:
+        before_keys: "{{ verify_upgrade_before.stdout.split('---')[0] | trim }}"
+        before_nodes: "{{ verify_upgrade_before.stdout.split('---')[1] | from_json }}"
+        parts: "{{ verify_upgraded.stdout.split('---') }}"
+      ansible.builtin.assert:
+        that:
+          # The keys that identify the server to every client, and every node, are kept.
+          - parts[0] | trim == before_keys
+          - (parts[1] | from_json | map(attribute='node_key') | sort) == (before_nodes | map(attribute='node_key') | sort)
+          - parts[2] | trim == '65532:65532'
+          - parts[3] | trim == ''
+          # A new dump, taken from the root server before the files changed owner.
+          - parts[4] | trim | split('\n') | first != verify_dump_before.stdout
+          - parts[4] is search('(root|0)/(root|0) .*db\.sqlite')
+          - (verify_upgrade_beta.stdout | from_json).BackendState == 'Running'
+        fail_msg: "{{ verify_upgraded.stdout }}"
+        quiet: true
+
+    - name: Run the converge in check mode
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --check"
+      register: verify_upgrade_check
+      changed_when: false
+
+    - name: Check that it found nothing
+      ansible.builtin.assert:
+        that:
+          - >-
+            verify_upgrade_check.stdout | regex_findall('(?m)^(vpn|alpha|beta|gamma|delta) +: ok=[0-9]+ +changed=0 ')
+            | length == 5
+        fail_msg: "{{ verify_upgrade_check.stdout_lines[-15:] }}"
+        quiet: true
+
 - name: Verify that a host leaving the inventory loses its node, but not in a run with --limit
   hosts: vpn
   become: true
