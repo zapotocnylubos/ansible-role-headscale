@@ -577,7 +577,8 @@
     - name: Resolve the static record and the name's IPv6 address through the network's DNS
       ansible.builtin.shell: >-
         dig +short @100.100.100.100 static.int.example.com A; echo '---';
-        dig +short @100.100.100.100 {{ declared }} AAAA
+        dig +short @100.100.100.100 {{ declared }} AAAA; echo '---';
+        dig +short @100.100.100.100 static6.int.example.com AAAA
       register: verify_records
       changed_when: false
 
@@ -600,6 +601,7 @@
           - verify_name.stdout_lines | map('split') | map('first') | unique | sort == verify_gamma_ips.stdout_lines | sort
           - verify_records.stdout.split('---')[0] | trim == '100.64.0.99'
           - verify_records.stdout.split('---')[1] | trim == verify_gamma_ips.stdout_lines[1]
+          - verify_records.stdout.split('---')[2] | trim == 'fd7a:115c:a1e0::99'
         fail_msg: "{{ verify_name.stdout_lines }} {{ verify_records.stdout_lines }} {{ verify_gamma_ips.stdout_lines }}"
         quiet: true
 
@@ -720,6 +722,10 @@
         - vars: {molecule_static_records: [{name: bad.int.example.com, type: CNAME, value: x.example.com}]}
           says: type A with an IPv4 address
         - vars: {molecule_static_records: [{name: bad.int.example.com, type: AAAA, value: "::::"}]}
+          says: AAAA with an IPv6 one
+        - vars: {molecule_static_records: [{name: bad.int.example.com, type: AAAA, value: "1:2:3"}]}
+          says: AAAA with an IPv6 one
+        - vars: {molecule_static_records: [{name: bad.int.example.com, type: AAAA, value: "1::2::3"}]}
           says: AAAA with an IPv6 one
       loop_control:
         label: "{{ item.vars }}"
@@ -1002,6 +1008,7 @@
     scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
     playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
     release: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/headscale-1.2.2"
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
     started: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' headscale-headscale-1
   tasks:
     - name: Fetch 1.2.2
@@ -1028,8 +1035,8 @@
       delay: 2
       changed_when: false
 
-    - name: Read when Headscale started under 1.2.2
-      ansible.builtin.command: "{{ started }}"
+    - name: Read when Headscale started under 1.2.2, and the nodes
+      ansible.builtin.shell: "set -e; {{ started }}; echo '---'; {{ cli }} nodes list --output json"
       register: verify_old_started
       changed_when: false
 
@@ -1039,8 +1046,8 @@
       ansible.builtin.command: "{{ playbook }}"
       changed_when: true
 
-    - name: Read when Headscale started, and gamma's address
-      ansible.builtin.shell: "{{ started }}; echo '---'; tailscale ip -4 gamma"
+    - name: Read when Headscale started, gamma's address, and the nodes
+      ansible.builtin.shell: "set -e; {{ started }}; echo '---'; tailscale ip -4 gamma; echo '---'; {{ cli }} nodes list --output json"
       register: verify_new_started
       changed_when: false
 
@@ -1061,10 +1068,18 @@
       delay: 2
       changed_when: false
 
-    - name: Check that the upgrade recreated the server
+    # Recreated once, and nobody joined again: the same nodes, with the same keys.
+    - name: Check that the upgrade recreated the server, and every node stayed
+      vars:
+        before: "{{ verify_old_started.stdout.split('---')[1] | from_json }}"
+        after: "{{ verify_new_started.stdout.split('---')[2] | from_json }}"
       ansible.builtin.assert:
         that:
-          - verify_new_started.stdout.split('---')[0] | trim != verify_old_started.stdout | trim
+          - verify_old_started.stdout.split('---')[0] | trim | length > 0
+          - verify_new_started.stdout.split('---')[0] | trim != verify_old_started.stdout.split('---')[0] | trim
+          - before | length > 0
+          - (after | map(attribute='id') | sort) == (before | map(attribute='id') | sort)
+          - (after | map(attribute='node_key') | sort) == (before | map(attribute='node_key') | sort)
         fail_msg: "{{ verify_old_started.stdout }} {{ verify_new_started.stdout }}"
         quiet: true
 

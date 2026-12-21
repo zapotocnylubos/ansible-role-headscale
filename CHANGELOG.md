@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1 (2026-12-21)
+
+- A static AAAA record is refused unless its value is an IPv6 address: `1:2:3` and `1::2::3` were let through, and
+  Headscale would only have logged them.
+- Docs: the server's `headscale_clients_group` and `headscale_config_overrides` count for every host. Tests: the
+  upgrade from 1.2.2 keeps every node, so nobody joins again, and a static AAAA record resolves.
+- Nothing changes on a running host.
+
 ## 1.3.0 (2026-12-21)
 
 - `headscale_dns_names`: names a host declares, such as `grafana.internal.example.com`, resolve on people's devices to

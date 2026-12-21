@@ -49,11 +49,11 @@
       - _headscale_static_records | rejectattr('type', 'in', ['A', 'AAAA']) | list | length == 0
       - >-
         _headscale_static_records | selectattr('type', 'equalto', 'A') | map(attribute='value', default='')
-        | reject('match', '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$')
+        | reject('match', '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\\Z')
         | list | length == 0
       - >-
         _headscale_static_records | selectattr('type', 'equalto', 'AAAA') | map(attribute='value', default='')
-        | reject('match', '^(?!.*:::)[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,7}$') | list | length == 0
+        | reject('match', _headscale_ipv6_pattern) | list | length == 0
       - (static_names + declared) | unique | length == (static_names + declared) | length
       - >-
         base_domain | length == 0 or (static_names + declared)
@@ -62,7 +62,8 @@
       Each name is a lowercase DNS name without wildcards, declared once, in headscale_dns_names of one host or as a
       record in the server's headscale_config_overrides.dns.extra_records, and none is under the network's own domain
       ({{ base_domain }}). Each such record is type A with an IPv4 address or AAAA with an IPv6 one. The role writes
-      Headscale's records file, so dns.extra_records_path is not one of the overrides.
+      Headscale's records file, so dns.extra_records_path is not one of the overrides. Declared names:
+      {{ declared | join(', ') }}; static records: {{ _headscale_static_records | to_json }}.
     quiet: true
   when: headscale_server | bool or headscale_client | bool
 

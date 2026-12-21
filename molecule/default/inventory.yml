@@ -28,7 +28,9 @@ all:
             dns:
               extra_records: >-
                 {{ molecule_static_records | default([{'name': 'static.int.example.com', 'type': 'A',
-                                                       'value': '100.64.0.99'}]) }}
+                                                       'value': '100.64.0.99'},
+                                                      {'name': 'static6.int.example.com', 'type': 'AAAA',
+                                                       'value': 'fd7a:115c:a1e0::99'}]) }}
         alpha:
           container_name: headscale-test-alpha
           container_ip: 10.89.95.11
