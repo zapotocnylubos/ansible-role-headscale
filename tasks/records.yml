@@ -1,0 +1,25 @@
+---
+# Headscale watches the file and sends a change to every node, without restarting. Delegated to the server, so a run
+# with --limit that leaves it out writes it too.
+- name: List the nodes for the network's names
+  delegate_to: "{{ _headscale_server_host }}"
+  run_once: true
+  ansible.builtin.command: "{{ _headscale_server_cli }} nodes list --output json"
+  register: headscale_records_list
+  changed_when: false
+  check_mode: false
+  # In check mode on a new server, nothing runs yet.
+  failed_when: headscale_records_list.rc != 0 and not ansible_check_mode
+
+- name: Write the records file
+  vars:
+    _headscale_records_nodes: "{{ headscale_records_list.stdout | default('[]', true) | from_json | default([], true) }}"
+  delegate_to: "{{ _headscale_server_host }}"
+  run_once: true
+  ansible.builtin.copy:
+    content: "{{ _headscale_records | to_nice_json(indent=2) }}\n"
+    dest: "{{ _headscale_dir }}/config/extra-records.json"
+    owner: root
+    group: root
+    mode: "0644"
+  when: headscale_records_list.rc == 0

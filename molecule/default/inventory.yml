@@ -22,6 +22,13 @@ all:
           container_name: headscale-test-vpn
           container_ip: 10.89.95.10
           headscale_server: true
+          # A static record, on the server alone, kept beside the names hosts declare; changed by the tests through
+          # an extra variable.
+          headscale_config_overrides:
+            dns:
+              extra_records: >-
+                {{ molecule_static_records | default([{'name': 'static.int.example.com', 'type': 'A',
+                                                       'value': '100.64.0.99'}]) }}
         alpha:
           container_name: headscale-test-alpha
           container_ip: 10.89.95.11
@@ -43,6 +50,8 @@ all:
             - tag:web
           # As the monitoring role marks its center: every server may reach its ingest port.
           monitoring_center: true
+          # A name for a service it serves, which people's devices resolve to its address in the network.
+          headscale_dns_names: "{{ molecule_gamma_names | default(['metrics.int.example.com']) }}"
         # Debian 12; a test renames it.
         delta:
           container_name: headscale-test-delta
@@ -57,3 +66,5 @@ all:
           container_name: headscale-test-laptop
           container_ip: 10.89.95.15
           headscale_client: false
+          # A test declares a name here, on a host outside the network, which the role refuses.
+          headscale_dns_names: "{{ molecule_laptop_names | default([]) }}"

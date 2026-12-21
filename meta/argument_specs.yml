@@ -61,6 +61,13 @@ argument_specs:
       headscale_host_label:
         type: str
         description: The host's name in the network; the inventory name when not set.
+      headscale_dns_names:
+        type: list
+        elements: str
+        default: []
+        description: >-
+          Names that resolve, on the network's DNS, to this host's addresses in the network, and follow them when the
+          host joins again.
       headscale_clients_group:
         type: str
         default: all

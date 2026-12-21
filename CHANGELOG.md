@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 (2026-12-21)
+
+- `headscale_dns_names`: names a host declares, such as `grafana.internal.example.com`, resolve on people's devices to
+  its addresses in the network, and follow it when it joins again with a new address, in the run that joins it. A
+  wildcard, a name declared twice or under the network's own domain, and a static record that is not A or AAAA with
+  its address are refused before anything changes; a name on a host outside the network, on that host.
+- The clients group and the static records are the server's settings for every host: a client read its own.
+- Headscale reads its extra DNS records from `/srv/headscale/config/extra-records.json`, which it watches: a change of
+  them reaches every device without restarting the server. The static records of
+  `headscale_config_overrides.dns.extra_records` move there.
+- The upgrade recreates the server once, for its new settings: the control plane is away for seconds, while
+  connected hosts keep reaching each other; nobody joins again. The static records keep resolving.
+
 ## 1.2.2 (2026-12-21)
 
 - The server starts again after a restart, a reboot or an upgrade of Docker: the directory of its socket, a tmpfs, is

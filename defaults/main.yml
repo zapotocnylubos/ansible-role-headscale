@@ -39,6 +39,10 @@ headscale_tags:
 # The host's name in the network: lowercase letters, digits and dashes, unique.
 headscale_host_label: "{{ inventory_hostname }}"
 
+# Names that resolve, on the network's DNS, to this host's addresses in the network, such as
+# grafana.internal.example.com for a service it serves: they follow the host when it joins again with a new address.
+headscale_dns_names: []
+
 # The hosts whose clients the server knows; a tagged node of a host not among them is removed.
 headscale_clients_group: all
 

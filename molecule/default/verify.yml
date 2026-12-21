@@ -544,6 +544,199 @@
         iptables -D OUTPUT -p udp -d {{ beta_docker_ip }} -j DROP
       changed_when: true
 
+# A name a host declares is what a person types: their device resolves it through its own resolver, as a browser
+# would, to the host's addresses in the network, and connects by it. It follows the host that joins again with a new
+# address, and goes when the host no longer declares it, in the run that does so, without restarting Headscale.
+- name: Verify the names hosts declare, on a person's device
+  hosts: laptop
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+    declared: metrics.int.example.com
+    started: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' headscale-headscale-1
+  tasks:
+    - name: Read gamma's addresses in the network
+      delegate_to: gamma
+      ansible.builtin.shell: tailscale ip -4; tailscale ip -6
+      register: verify_gamma_ips
+      changed_when: false
+
+    - name: Resolve the name gamma declares, as the device's programs do
+      ansible.builtin.command: getent ahosts {{ declared }}
+      register: verify_name
+      until: verify_name.rc == 0 and verify_gamma_ips.stdout_lines[0] in verify_name.stdout
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Resolve the static record and the name's IPv6 address through the network's DNS
+      ansible.builtin.shell: >-
+        dig +short @100.100.100.100 static.int.example.com A; echo '---';
+        dig +short @100.100.100.100 {{ declared }} AAAA
+      register: verify_records
+      changed_when: false
+
+    - name: Listen on gamma on 22
+      delegate_to: gamma
+      ansible.builtin.command: systemd-run --unit=probe-name-22 python3 -m http.server 22
+      changed_when: true
+
+    - name: Reach SSH on gamma by its name, which people may
+      ansible.builtin.command: nc -4 -z -w 3 {{ declared }} 22
+      register: verify_name_ssh
+      until: verify_name_ssh.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Check the names
+      ansible.builtin.assert:
+        that:
+          - verify_name.stdout_lines | map('split') | map('first') | unique | sort == verify_gamma_ips.stdout_lines | sort
+          - verify_records.stdout.split('---')[0] | trim == '100.64.0.99'
+          - verify_records.stdout.split('---')[1] | trim == verify_gamma_ips.stdout_lines[1]
+        fail_msg: "{{ verify_name.stdout_lines }} {{ verify_records.stdout_lines }} {{ verify_gamma_ips.stdout_lines }}"
+        quiet: true
+
+    - name: Read when Headscale started
+      delegate_to: vpn
+      ansible.builtin.command: "{{ started }}"
+      register: verify_started_before
+      changed_when: false
+
+    - name: Wipe gamma's Tailscale state, as a reinstall would # noqa: command-instead-of-module
+      delegate_to: gamma
+      ansible.builtin.shell: systemctl stop tailscaled && rm -rf /var/lib/tailscale/* && systemctl start tailscaled
+      changed_when: true
+
+    - name: Apply, which joins gamma again
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }}"
+      changed_when: true
+
+    - name: Read gamma's new addresses
+      delegate_to: gamma
+      ansible.builtin.shell: tailscale ip -4; tailscale ip -6
+      register: verify_gamma_new
+      changed_when: false
+
+    - name: Resolve the name again
+      ansible.builtin.command: getent ahostsv4 {{ declared }}
+      register: verify_name_new
+      until: verify_name_new.rc == 0 and verify_gamma_new.stdout_lines[0] in verify_name_new.stdout
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Apply with the name no longer declared
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --extra-vars '{\"molecule_gamma_names\": []}'"
+      changed_when: true
+
+    - name: Resolve the name once it is gone
+      ansible.builtin.command: dig +short @100.100.100.100 {{ declared }} A
+      register: verify_name_gone
+      until: verify_name_gone.stdout | trim == ''
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Read when Headscale started, after
+      delegate_to: vpn
+      ansible.builtin.command: "{{ started }}"
+      register: verify_started_after
+      changed_when: false
+
+    - name: Check that the name followed gamma and went, with Headscale running all along
+      ansible.builtin.assert:
+        that:
+          - verify_gamma_new.stdout_lines[0] != verify_gamma_ips.stdout_lines[0]
+          - verify_started_after.stdout == verify_started_before.stdout
+        fail_msg: "{{ verify_gamma_ips.stdout_lines }} {{ verify_gamma_new.stdout_lines }}"
+        quiet: true
+
+    - name: Declare it again
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }}"
+      changed_when: true
+
+    - name: Read the records file
+      delegate_to: vpn
+      ansible.builtin.command: cat /srv/headscale/config/extra-records.json
+      register: verify_records_file
+      changed_when: false
+
+    # The server's settings and the names of hosts left out of the run hold, whichever host comes first.
+    - name: Apply to one client alone, and to the server alone
+      delegate_to: localhost
+      become: false
+      ansible.builtin.shell: "{{ playbook }} --limit alpha && {{ playbook }} --limit vpn"
+      changed_when: true
+
+    - name: Read the records file after
+      delegate_to: vpn
+      ansible.builtin.command: cat /srv/headscale/config/extra-records.json
+      register: verify_records_limited
+      changed_when: false
+
+    - name: Check that the runs with --limit kept every record
+      ansible.builtin.assert:
+        that:
+          - verify_records_limited.stdout == verify_records_file.stdout
+          - verify_records_file.stdout is search(declared)
+          - verify_records_file.stdout is search('static.int.example.com')
+        fail_msg: "{{ verify_records_file.stdout }} {{ verify_records_limited.stdout }}"
+        quiet: true
+
+    # Each before anything changes: the run fails at the role's checks, naming the variable.
+    - name: Apply with names the role refuses
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --extra-vars '{{ item.vars | to_json }}'"
+      register: verify_refused
+      changed_when: false
+      failed_when: >-
+        verify_refused.rc == 0
+        or (verify_refused.stdout ~ verify_refused.stderr) is not search(item.says)
+      loop:
+        - vars: {molecule_gamma_names: ["*.int.example.com"]}
+          says: headscale_dns_names is a list of lowercase DNS names
+        - vars: {molecule_laptop_names: [laptop.int.example.com]}
+          says: on a host with headscale_client
+        - vars: {molecule_gamma_names: [static.int.example.com]}
+          says: declared once, in headscale_dns_names
+        - vars: {molecule_gamma_names: [gamma.vpn.internal]}
+          says: none is under the network's own domain
+        - vars: {molecule_static_records: [{name: bad.int.example.com, type: A, value: "100.64.0"}]}
+          says: type A with an IPv4 address
+        - vars: {molecule_static_records: [{name: bad.int.example.com, type: CNAME, value: x.example.com}]}
+          says: type A with an IPv4 address
+        - vars: {molecule_static_records: [{name: bad.int.example.com, type: AAAA, value: "::::"}]}
+          says: AAAA with an IPv6 one
+      loop_control:
+        label: "{{ item.vars }}"
+
+    - name: Read the records file after the refusals
+      delegate_to: vpn
+      ansible.builtin.command: cat /srv/headscale/config/extra-records.json
+      register: verify_records_refused
+      changed_when: false
+
+    - name: Check that no refused name was written
+      ansible.builtin.assert:
+        that:
+          - verify_records_refused.stdout == verify_records_file.stdout
+        fail_msg: "{{ verify_records_refused.stdout }}"
+        quiet: true
+
 # 1.1.0 ran the server as root without capabilities, so it reads only root's files: the way back hands them to root
 # first, which also leaves the data as on a host that always ran 1.1.0. This release, applied again, hands the files to
 # its user after the dump, keeping the database and the keys, so every client keeps its node.
@@ -639,6 +832,21 @@
       ansible.builtin.command: tailscale status --json
       register: verify_upgrade_beta
       changed_when: false
+
+    # The release before kept the static records in its settings; this one moves them to the records file.
+    - name: Read the records file and the settings after the upgrade
+      ansible.builtin.shell: cat /srv/headscale/config/extra-records.json; echo '---'; cat /srv/headscale/config/config.yml
+      register: verify_upgrade_files
+      changed_when: false
+
+    - name: Check that the static record moved from the settings to the records file
+      ansible.builtin.assert:
+        that:
+          - verify_upgrade_files.stdout.split('---')[0] is search('static.int.example.com')
+          - verify_upgrade_files.stdout.split('---')[1] is not search('extra_records:')
+          - verify_upgrade_files.stdout.split('---')[1] is search('extra_records_path')
+        fail_msg: "{{ verify_upgrade_files.stdout }}"
+        quiet: true
 
     - name: Check the upgrade
       vars:
@@ -780,6 +988,86 @@
       retries: 15
       delay: 2
       changed_when: false
+
+# 1.2.2 keeps the static records in its settings, and knows no names hosts declare. This release moves the records
+# to the file Headscale watches, recreating the server once, and adds the names.
+- name: Verify the upgrade from 1.2.2
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+    release: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/headscale-1.2.2"
+    started: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' headscale-headscale-1
+  tasks:
+    - name: Fetch 1.2.2
+      delegate_to: localhost
+      become: false
+      ansible.builtin.git:
+        repo: https://github.com/zapotocnylubos/ansible-role-headscale.git
+        dest: "{{ release }}"
+        version: v1.2.2
+        depth: 1
+
+    - name: Apply 1.2.2
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }} --extra-vars molecule_role={{ release }}"
+      changed_when: true
+
+    - name: Resolve the static record on the device under 1.2.2
+      delegate_to: laptop
+      ansible.builtin.command: dig +short @100.100.100.100 static.int.example.com A
+      register: verify_old_static
+      until: verify_old_static.stdout | trim == '100.64.0.99'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Read when Headscale started under 1.2.2
+      ansible.builtin.command: "{{ started }}"
+      register: verify_old_started
+      changed_when: false
+
+    - name: Apply this release
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }}"
+      changed_when: true
+
+    - name: Read when Headscale started, and gamma's address
+      ansible.builtin.shell: "{{ started }}; echo '---'; tailscale ip -4 gamma"
+      register: verify_new_started
+      changed_when: false
+
+    # gamma's name, which 1.2.2 did not know, resolving is the device taking the new records.
+    - name: Resolve gamma's name and the static record on the device
+      delegate_to: laptop
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        getent ahostsv4 metrics.int.example.com | awk 'NR == 1 { print $1 }'; echo '---';
+        dig +short @100.100.100.100 static.int.example.com A
+      args:
+        executable: /bin/bash
+      register: verify_new_names
+      until: >-
+        verify_new_names.stdout.split('---')[0] | trim == verify_new_started.stdout.split('---')[1] | trim
+        and verify_new_names.stdout.split('---')[1] | trim == '100.64.0.99'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Check that the upgrade recreated the server
+      ansible.builtin.assert:
+        that:
+          - verify_new_started.stdout.split('---')[0] | trim != verify_old_started.stdout | trim
+        fail_msg: "{{ verify_old_started.stdout }} {{ verify_new_started.stdout }}"
+        quiet: true
+
 
 - name: Verify that a host leaving the inventory loses its node, but not in a run with --limit
   hosts: vpn

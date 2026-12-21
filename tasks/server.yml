@@ -89,6 +89,19 @@
     group: root
     mode: "0644"
 
+# Headscale does not start without its records file. Its first holds the static records alone; the end of the run
+# writes the names, once every client has joined.
+- name: Write the records file before the first start
+  vars:
+    _headscale_records_nodes: []
+  ansible.builtin.copy:
+    content: "{{ _headscale_records | to_nice_json(indent=2) }}\n"
+    dest: "{{ _headscale_dir }}/config/extra-records.json"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+
 # The policy is checked by the running server before it replaces the one in force; a reload with a bad policy only
 # logs an error, keeping the old one.
 - name: Write the policy to check

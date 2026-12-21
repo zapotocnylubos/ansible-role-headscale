@@ -25,10 +25,19 @@ _headscale_backup_store: >-
      | rejectattr('backup_store', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
      | map(attribute='inventory_hostname') | list }}
 
+# The server's settings decide for the whole network, whichever host reads them: a client of a run in which the server
+# comes later, or not at all with --limit, reads the server's.
+_headscale_clients_group: >-
+  {{ hostvars[_headscale_server_host].headscale_clients_group | default(headscale_clients_group)
+     if _headscale_server_host else headscale_clients_group }}
+_headscale_server_overrides: >-
+  {{ hostvars[_headscale_server_host].headscale_config_overrides | default({})
+     if _headscale_server_host else headscale_config_overrides }}
+
 # Every client with its label and tags, the automatic ones included.
 _headscale_clients: >-
   {%- set found = [] -%}
-  {%- for name in groups[headscale_clients_group] | default([]) -%}
+  {%- for name in groups[_headscale_clients_group] | default([]) -%}
   {%-   set h = hostvars[name] -%}
   {%-   if h.headscale_client | default(false) | bool -%}
   {%-     set tags = h.headscale_tags | default(['tag:server']) -%}
@@ -36,7 +45,8 @@ _headscale_clients: >-
   {%-     if name in _headscale_backup_store -%}{%- set tags = tags + ['tag:backup-store'] -%}{%- endif -%}
   {%-     set _ = found.append({'host': name, 'label': h.headscale_host_label | default(name),
                                 'tags': tags | unique | sort,
-                                'ssh_port': h.baseline_ssh_port | default(22)}) -%}
+                                'ssh_port': h.baseline_ssh_port | default(22),
+                                'names': h.headscale_dns_names | default([])}) -%}
   {%-   endif -%}
   {%- endfor -%}
   {{ found }}
@@ -146,13 +156,41 @@ _headscale_config:
       global: []
       split: {}
     search_domains: []
-    extra_records: []
+    # Watched by Headscale, which sends a change to every node without restarting.
+    extra_records_path: /etc/headscale/extra-records.json
   unix_socket: /var/run/headscale/headscale.sock
   unix_socket_permission: "0770"
 
-# The settings file as written, whose hash in the compose file recreates the server when it changes.
+# The settings file as written, whose hash in the compose file recreates the server when it changes. Static records
+# in the overrides go to the records file instead: Headscale refuses extra_records beside extra_records_path.
+_headscale_config_merged: "{{ _headscale_config | combine(headscale_config_overrides, recursive=true) }}"
 _headscale_config_yaml: >-
-  {{ _headscale_config | combine(headscale_config_overrides, recursive=true) | to_nice_yaml(indent=2, width=120) }}
+  {{ _headscale_config_merged
+     | combine({'dns': _headscale_config_merged.dns | dict2items | rejectattr('key', 'equalto', 'extra_records')
+                       | items2dict})
+     | to_nice_yaml(indent=2, width=120) }}
+_headscale_network_dns: "{{ (_headscale_config | combine(_headscale_server_overrides, recursive=true)).dns }}"
+_headscale_static_records: "{{ _headscale_network_dns.extra_records | default([], true) }}"
+_headscale_dns_name_pattern: '^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+
+# The records file: the static records, and each declared name at the addresses of its host's node: by its key for a
+# host of this run, or else the tagged node the role named after the host. Sorted, so the file changes only when a record does. Read with
+# _headscale_records_nodes, the server's node list.
+_headscale_records: >-
+  {%- set records = _headscale_static_records | list -%}
+  {%- for client in _headscale_clients if client.names -%}
+  {%-   set key = hostvars[client.host].headscale_node_key | default('') -%}
+  {%-   set node = (_headscale_records_nodes | selectattr('node_key', 'equalto', key) | list) if key else
+                   (_headscale_records_nodes | selectattr('given_name', 'equalto', client.label)
+                    | selectattr('tags', 'defined') | selectattr('tags', 'truthy') | list) -%}
+  {%-   set node = node | first | default({}) -%}
+  {%-   for name in client.names -%}
+  {%-     for ip in node.ip_addresses | default([]) -%}
+  {%-       set _ = records.append({'name': name, 'type': 'AAAA' if ':' in ip else 'A', 'value': ip}) -%}
+  {%-     endfor -%}
+  {%-   endfor -%}
+  {%- endfor -%}
+  {{ records | sort(attribute='name,type,value') }}
 
 _headscale_distribution: "{{ ansible_facts.distribution | lower }}"
 # Every command names the settings file, rather than relying on Headscale's search for it.

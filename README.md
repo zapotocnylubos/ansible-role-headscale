@@ -37,6 +37,12 @@ pushing to the center, backup clients reaching the store.
   the command its `/register` page shows, run on the server (Quick start). From there they reach SSH on every server.
 - **Names under `vpn.internal`:** every node is `<name>.vpn.internal`, which people's devices resolve through the
   network's DNS, `100.100.100.100`. Servers do not (Good to know).
+- **Names for the services your servers run:** a host's `headscale_dns_names`, such as
+  `grafana.internal.example.com`, resolve on people's devices to its addresses in the network, and follow the host
+  when it joins again with a new address, in the run that joins it. Headscale takes a change without restarting.
+  Static records in the server's `headscale_config_overrides.dns.extra_records`, to any address, are kept beside
+  them. A wildcard, a name declared twice or under `vpn.internal`, and a malformed static record are refused before
+  anything changes; a name on a host that is not in the network is refused when that host is in the run.
 - **A relay for hosts that cannot reach each other directly,** such as behind a firewall that drops UDP: the server
   relays their traffic over HTTPS on its own address, still end to end encrypted.
 - **Metrics and health:** Headscale's metrics on `http://127.0.0.1:9090/metrics` on the server, and
@@ -63,7 +69,7 @@ pushing to the center, backup clients reaching the store.
 roles:
   - name: zapotocnylubos.headscale
     src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
-    version: v1.2.2
+    version: v1.3.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -147,6 +153,7 @@ The device then reaches SSH on every server, and resolves every node's name unde
 | `headscale_grants`         | `[]`             | Who reaches what, in Tailscale's grants syntax.                       |
 | `headscale_tags`           | `[tag:server]`   | This host's tags.                                                     |
 | `headscale_host_label`     | inventory name   | The host's name in the network: lowercase, digits, dashes; unique.    |
+| `headscale_dns_names`      | `[]`             | Names that resolve on the network's DNS to this host's addresses in it, in its inventory (host_vars). |
 | `headscale_clients_group`  | `all`            | The hosts the server knows; tagged nodes of other hosts are removed.  |
 | `headscale_client_remove`  | `false`          | Leave the network and remove Tailscale (with `headscale_client: false`). |
 | `headscale_config_overrides` | `{}`           | Headscale's settings, merged over the role's own.                     |
@@ -214,6 +221,30 @@ backup_jobs:
       docker cp "$c":/var/lib/headscale/. - > "$BACKUP_DIR/headscale.tar"
 ```
 
+**A name for an internal service,** such as Grafana behind
+[`zapotocnylubos.internal_proxy`](https://github.com/zapotocnylubos/ansible-role-internal-proxy) on `monitoring`. The
+name resolves on people's devices; a grant lets them reach the port, and the host's firewall admits it from the
+network only:
+
+```yaml
+# host_vars/monitoring.yml
+headscale_dns_names:
+  - grafana.internal.example.com
+baseline_firewall_open:
+  - port: 443
+    from:
+      - tailscale0
+
+# group_vars/all.yml
+headscale_grants:
+  - src: ["alice@"]                # each person of headscale_users, with an @
+    dst: ["tag:monitoring-center"]
+    ip: ["tcp:443"]
+```
+
+Set the names in the inventory, not as a play's variable, so a run with `--limit` that leaves the host out keeps
+them.
+
 **Watch it** with [`zapotocnylubos.monitoring`](https://github.com/zapotocnylubos/ansible-role-monitoring): Headscale's
 metrics are on `http://127.0.0.1:9090/metrics` (add them to `monitoring_agent_scrape_targets` on the server), and
 `https://vpn.example.com/health` is a good uptime check, which also alerts before the certificate expires.
@@ -238,6 +269,12 @@ Then pin the previous version in the inventory and apply: the role refuses to go
 which is why it is rewritten. On a new host, apply the role once before restoring, so that `headscale_data` exists with
 Compose's labels: the role refuses a volume of that name that it did not make. A dump taken before the role's 1.2
 restores root's files, which the role hands to the server's user again.
+
+Upgrading to this role's 1.3 recreates the server once: the static records of `headscale_config_overrides` move
+from its settings to the records file. Going back to 1.2, which knows no `headscale_dns_names`, put those names into
+`headscale_config_overrides.dns.extra_records` with the hosts' addresses first; `/srv/headscale/config/extra-records.json`
+can be deleted after. Upgrading again, take them out of the overrides as you declare them on their hosts: a name
+declared in both is refused.
 
 A change of Headscale's settings recreates the server: the control plane is away for seconds, while connected hosts
 keep reaching each other. Files in the data volume that are not the server's user's, such as those of a server that
@@ -264,6 +301,10 @@ Then pin the role's 1.1 and apply.
   Names under `vpn.internal` work on people's devices that accept the network's DNS, Tailscale's default, and not
   on servers. On a server use the address instead: `tailscale ip -4 <name>` prints a peer's, `tailscale status` lists
   the peers it may reach.
+- **The names hosts declare are not resolved on servers,** like those under `vpn.internal`: a server reaches the
+  service at the host's address in the network instead. They are written to `/srv/headscale/config/extra-records.json`,
+  which Headscale watches; a record is found for a host's node by its key in a run that includes the host, and by its
+  name otherwise. A host not joined yet, as in check mode on a new one, has no record until it joins.
 - **The policy** is written to `/srv/headscale/config/policy.hujson`. Tags are owned by nobody: only the role assigns
   them, with the keys it makes.
 
@@ -292,8 +333,13 @@ cover:
 - a person's device joining as Quick start says, through the `/register` page and the command given: under its
   person, untagged; reaching a server only through the relay when UDP between them is dropped, and another directly;
   resolving a node's name under `vpn.internal`; reaching SSH and nothing else;
+- a name a host declares, resolved on the device as its programs do, IPv4 and IPv6, and SSH reached by it; a static
+  record beside it; the name following the host that joined again with a new address, and gone once no longer
+  declared, without Headscale restarting; a wildcard, a name declared twice, one under `vpn.internal`, one on a host
+  outside the network and a malformed static record refused;
 - the way back to the role's 1.1.0, with the files handed back to root, and the upgrade from it: the database and the
-  keys kept, every node kept, the files handed to the server's user after the dump;
+  keys kept, every node kept, the files handed to the server's user after the dump, and the static record moved to
+  the records file still resolved;
 - the clients reconnected after the server is recreated, taking a new grant from it;
 - restoring the newest dump as Upgrading and rolling back says: the server's keys and every node back, the files at
   the volume's root and handed to the server's user, and a person's device reaching SSH again;
