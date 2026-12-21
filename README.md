@@ -33,9 +33,18 @@ pushing to the center, backup clients reaching the store.
   - A run with `--limit` never removes anything, and no run removes more than half the tagged nodes.
 - **A policy is checked before it is used.** Headscale refuses a bad policy when it reloads, but says so only in its
   log, so the role has the running server check it first. A rejected policy leaves the one in force untouched.
+- **People's devices join by hand,** each under its person in `headscale_users`: `tailscale up` on the device, then
+  the command its `/register` page shows, run on the server (Quick start). From there they reach SSH on every server.
+- **Names under `vpn.internal`:** every node is `<name>.vpn.internal`, which people's devices resolve through the
+  network's DNS, `100.100.100.100`. Servers do not (Good to know).
+- **A relay for hosts that cannot reach each other directly,** such as behind a firewall that drops UDP: the server
+  relays their traffic over HTTPS on its own address, still end to end encrypted.
+- **Metrics and health:** Headscale's metrics on `http://127.0.0.1:9090/metrics` on the server, and
+  `<headscale_url>/health` for an uptime check (Recipes).
 - **Safe upgrades.**
   - Headscale moves forward one minor version at a time and never back, and the role refuses anything else.
   - Before every change the server's data is dumped: the database and the keys that identify it to every client.
+    Going back is restoring it (Upgrading and rolling back).
 - Pinned versions, updated by Renovate. Safe to run again, and check mode reports no change on a host nobody
   touched.
 
@@ -54,7 +63,7 @@ pushing to the center, backup clients reaching the store.
 roles:
   - name: zapotocnylubos.headscale
     src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
-    version: v1.2.1
+    version: v1.2.2
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -111,12 +120,17 @@ headscale_grants:
     - zapotocnylubos.headscale
 ```
 
-**People's devices** join by hand, the one manual step: install the Tailscale client, run
-`tailscale up --login-server https://vpn.example.com`, and approve the device on the server with the command it shows:
+**People's devices** join by hand, the one manual step: install the Tailscale client and run
+`tailscale up --login-server https://vpn.example.com`. It prints a link to the server's `/register/<ID>` page, which
+shows the `headscale auth register` command with the device's ID. Run it in Headscale's container on the server, with
+the person as the user:
 
 ```sh
-docker compose --project-name headscale exec headscale headscale auth register --user alice --auth-id <ID>
+docker compose --project-name headscale exec headscale \
+  headscale --config /etc/headscale/config.yml auth register --user alice --auth-id <ID>
 ```
+
+The device then reaches SSH on every server, and resolves every node's name under `vpn.internal`.
 
 ## Options
 
@@ -171,10 +185,11 @@ baseline_firewall_open:
 
 Clients may also open `41641/udp`: faster direct connections, not required.
 
-**Behind a proxy** (`headscale_tls: proxy`): Headscale listens on `127.0.0.1:8080`. The proxy must pass the
-connection upgrade Tailscale clients make with a POST and `Upgrade: tailscale-control-protocol`, and keep long-lived
-connections open. Cloudflare's proxy does not. The relay is served on the same address; STUN (3478/udp) is reached
-directly.
+**Behind a proxy** (`headscale_tls: proxy`): Headscale listens on `127.0.0.1:8080` on the host, for a proxy that runs
+there. A proxy in a container cannot reach that address: it joins the stack's network, `headscale`, and forwards to
+`headscale-headscale-1:8080`. The proxy must pass the connection upgrade Tailscale clients make with a POST and
+`Upgrade: tailscale-control-protocol`, and keep long-lived connections open. Cloudflare's proxy does not. The relay is
+served on the same address; STUN (3478/udp) is reached directly.
 
 **Sharing 443 with other services**, behind a router that passes TLS through by server name, such as
 [`zapotocnylubos.sni_router`](https://github.com/zapotocnylubos/ansible-role-sni-router). Headscale keeps ending TLS
@@ -246,7 +261,9 @@ Then pin the role's 1.1 and apply.
   health wait and drift check. Docker's own upgrades stop it for a few minutes, in a window you choose.
 - **TLS in the stack:** with `acme` or `files`, Headscale ends TLS itself, not a proxy in front.
 - **Client DNS is left alone** (`--accept-dns=false`), so a server keeps resolving names when the network is down.
-  Names under `vpn.internal` work on people's devices that accept the network's DNS.
+  Names under `vpn.internal` work on people's devices that accept the network's DNS, Tailscale's default, and not
+  on servers. On a server use the address instead: `tailscale ip -4 <name>` prints a peer's, `tailscale status` lists
+  the peers it may reach.
 - **The policy** is written to `/srv/headscale/config/policy.hujson`. Tags are owned by nobody: only the role assigns
   them, with the keys it makes.
 
@@ -256,23 +273,33 @@ Then pin the role's 1.1 and apply.
 bin/setup                   # the pinned tools in .venv, the collections, and the roles it uses
 .venv/bin/yamllint .
 .venv/bin/ansible-lint
-.venv/bin/molecule test     # a server with Docker inside and four clients: needs Docker
+.venv/bin/molecule test     # a server with Docker inside, four clients and a device: needs Docker
 ```
 
-Molecule runs a server with Docker inside, which joins its own network, and four clients, each a container with
-systemd (Debian 13 and 12, Ubuntu 24.04). A throwaway CA signs the server's certificate. The tests cover:
+Molecule runs a server with Docker inside, which joins its own network, four clients and a person's device, each a
+container with systemd (Debian 13 and 12, Ubuntu 24.04). A throwaway CA signs the server's certificate. The tests
+cover:
 - the nodes and their tags, and that tagged nodes never expire;
 - a policy reload left undone by a run that stopped, done by the next;
-- a client denied by default, then a grant that opens exactly its port;
+- the metrics on the server, and the health page at the server's address;
+- a client denied by default, then a grant that opens exactly its port; a name under `vpn.internal` not resolved on
+  a server, and `tailscale ip -4 <name>` giving the address;
+- every server reaching the monitoring center's ingest port and the backup store's port, and nothing else on them;
 - a tag change without joining again, and a removed user;
 - the dump before a change, with the keys in it;
 - a refused downgrade;
 - a reinstalled host replacing its old node, and a renamed host keeping its node;
+- a person's device joining as Quick start says, through the `/register` page and the command given: under its
+  person, untagged; reaching a server only through the relay when UDP between them is dropped, and another directly;
+  resolving a node's name under `vpn.internal`; reaching SSH and nothing else;
 - the way back to the role's 1.1.0, with the files handed back to root, and the upgrade from it: the database and the
   keys kept, every node kept, the files handed to the server's user after the dump;
+- the clients reconnected after the server is recreated, taking a new grant from it;
+- restoring the newest dump as Upgrading and rolling back says: the server's keys and every node back, the files at
+  the volume's root and handed to the server's user, and a person's device reaching SSH again;
 - a host gone from the inventory losing its node, but not in a run with `--limit`;
 - a client leaving the network;
-- the server still healthy at the end, never restarted nor killed for memory;
+- the server started again when Docker restarts, and healthy at the end, never restarted nor killed for memory;
 - idempotence, and check mode on a new host and on a converged one, finding nothing on the latter.
 
 ## License

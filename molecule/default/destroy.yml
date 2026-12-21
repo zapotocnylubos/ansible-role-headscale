@@ -7,7 +7,7 @@
       delegate_to: localhost
       ansible.builtin.command: >-
         docker rm --force --volumes headscale-test-vpn headscale-test-alpha headscale-test-beta headscale-test-gamma
-        headscale-test-delta
+        headscale-test-delta headscale-test-laptop
       changed_when: true
       failed_when: false
 

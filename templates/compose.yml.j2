@@ -32,8 +32,10 @@ services:
     volumes:
       - ./config:/etc/headscale:ro
       - data:/var/lib/headscale
+    # The socket's directory, the server's own: Docker makes a tmpfs open to all on a container's first start only,
+    # and root's on every start after, a restart or a reboot, where the server could not bind its socket.
     tmpfs:
-      - /var/run/headscale
+      - /var/run/headscale:uid={{ _headscale_uid }},gid={{ _headscale_uid }},mode=0700
 {% if headscale_tls == 'files' %}
     secrets:
       - tls-cert

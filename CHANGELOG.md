@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.2 (2026-12-21)
+
+- The server starts again after a restart, a reboot or an upgrade of Docker: the directory of its socket, a tmpfs, is
+  its user's on every start. Docker made it open to all on a container's first start only and root's on every start
+  after, so the server, which runs as 65532 since 1.2.0, could not bind its socket and stayed down. On upgrade the
+  server is recreated: the control plane is away for seconds, while connected hosts keep reaching each other.
+  Upgrade a 1.2.0 or 1.2.1 server before its next reboot or Docker restart. One that has restarted since it was
+  deployed is down, and applying 1.2.2 brings it back; recreating its container by hand helps only until the next
+  restart, and restarting it does not help at all.
+- README: the command that approves a person's device names the settings file, as every command of the role does, and
+  the Quick start says what the `/register` page shows. What you get names every way of use: people's devices, names
+  under `vpn.internal`, the relay, the metrics and the health page. Good to know says what a server uses instead of
+  those names, and Behind a proxy how a proxy in a container reaches Headscale: `headscale-headscale-1:8080` on the
+  `headscale` network.
+- Tests: Docker restarted, and the server healthy again; a person's device joining through the `/register` page and
+  the README's command, resolving names, reaching a server through the relay and SSH; the grants for the monitoring
+  center and the backup store; the metrics and the health page; the clients taking a new grant after the server is
+  recreated; restoring a dump as the README says.
+
 ## 1.2.1 (2026-12-20)
 
 - A policy reload is remembered in `/srv/headscale/.reload-pending` until it is done: a run that stopped between

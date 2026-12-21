@@ -19,7 +19,8 @@
       ansible.builtin.assert:
         that:
           - >-
-            verify_check.stdout | regex_findall('(?m)^(vpn|alpha|beta|gamma|delta) +: ok=[0-9]+ +changed=0 ') | length == 5
+            verify_check.stdout | regex_findall('(?m)^(vpn|alpha|beta|gamma|delta|laptop) +: ok=[0-9]+ +changed=0 ')
+            | length == 6
         fail_msg: "{{ verify_check.stdout_lines[-15:] }}"
         quiet: true
 
@@ -43,11 +44,12 @@
       ansible.builtin.assert:
         that:
           - by_name.keys() | sort == ['alpha', 'beta', 'delta', 'gamma', 'vpn']
-          - by_name.gamma.tags == ['tag:web']
-          - by_name.delta.tags == ['tag:server']
+          # The monitoring center and the backup store carry the tags their grants name.
+          - by_name.gamma.tags == ['tag:monitoring-center', 'tag:web']
+          - by_name.delta.tags == ['tag:backup-store', 'tag:server']
           - by_name.alpha.tags == ['tag:web']
           - by_name.beta.tags == ['tag:db']
-          # The server joined its own network, and is the monitoring center of nothing here: tag:server only.
+          # The server joined its own network: tag:server only.
           - by_name.vpn.tags == ['tag:server']
           # Tagged nodes never expire.
           - nodes | selectattr('expiry', 'defined') | rejectattr('expiry', 'none') | list | length == 0
@@ -96,6 +98,35 @@
           - verify_reload_after.stdout is not search('^pending', multiline=True)
           - verify_reload_after.stdout is search('(?i)sighup')
         fail_msg: "{{ verify_reload_after.stdout_lines[-20:] }} {{ verify_reload_run.stdout_lines[-30:] }}"
+        quiet: true
+
+# What the README sends a monitoring agent and an uptime check to.
+- name: Verify the metrics on the server and the health page at the server's address
+  hosts: vpn
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Fetch the metrics on the server
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/metrics
+        return_content: true
+      register: verify_metrics
+
+    - name: Fetch the health page from a client
+      delegate_to: alpha
+      ansible.builtin.uri:
+        url: https://hs.test/health
+        return_content: true
+      register: verify_health_page
+
+    - name: Check the metrics and the health page
+      ansible.builtin.assert:
+        that:
+          - verify_metrics.content is search('(?m)^headscale_')
+          - verify_health_page.status == 200
+          - >-
+            verify_health_page.content is search('"status" *: *"pass"')
+        fail_msg: "{{ verify_health_page.content }} {{ verify_metrics.content[:2000] }}"
         quiet: true
 
 - name: Verify that nothing reaches anything by default, and that a grant opens exactly its port
@@ -158,6 +189,67 @@
       register: verify_other
       changed_when: false
       failed_when: verify_other.rc == 0
+
+    # A server does not resolve names under vpn.internal; Tailscale gives a peer's address by its name.
+    - name: Look up beta under vpn.internal and through Tailscale
+      ansible.builtin.shell: getent hosts beta.vpn.internal; echo "getent=$?"; tailscale ip -4 beta
+      register: verify_names
+      changed_when: false
+
+    - name: Check that the name resolves only through Tailscale
+      ansible.builtin.assert:
+        that:
+          - verify_names.stdout is search('getent=2')
+          - verify_names.stdout_lines[-1] | trim == beta_ip
+        fail_msg: "{{ verify_names.stdout }}"
+        quiet: true
+
+# The grants the role adds for the other roles: every server to the monitoring center's ingest port and the backup
+# store's port, nothing else on them. gamma is the center, delta the store on 2222; both listen on both ports.
+- name: Verify the grants for the monitoring center and the backup store
+  hosts: alpha
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Read the center's and the store's addresses in the network
+      delegate_to: "{{ item }}"
+      ansible.builtin.command: tailscale ip -4
+      register: verify_marked
+      changed_when: false
+      loop:
+        - gamma
+        - delta
+
+    - name: Listen on 8427 and 2222 on both
+      delegate_to: "{{ item.0 }}"
+      ansible.builtin.command: systemd-run --unit=probe-{{ item.1 }} python3 -m http.server {{ item.1 }}
+      loop: "{{ ['gamma', 'delta'] | product([8427, 2222]) | list }}"
+      changed_when: true
+  tasks:
+    - name: Try each port from a server
+      vars:
+        center_ip: "{{ verify_marked.results[0].stdout | trim }}"
+        store_ip: "{{ verify_marked.results[1].stdout | trim }}"
+      ansible.builtin.shell: >-
+        for target in {{ center_ip }}:8427 {{ center_ip }}:2222 {{ store_ip }}:2222 {{ store_ip }}:8427; do
+        nc -z -w 3 "${target%:*}" "${target#*:}" && echo "$target open" || echo "$target closed"; done
+      register: verify_marked_ports
+      # The netcat probe is the test; the first contact may wait for the path between the two.
+      until: verify_marked_ports.stdout is search(center_ip ~ ':8427 open')
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Check that only the center's ingest port and the store's port open
+      vars:
+        center_ip: "{{ verify_marked.results[0].stdout | trim }}"
+        store_ip: "{{ verify_marked.results[1].stdout | trim }}"
+      ansible.builtin.assert:
+        that:
+          - verify_marked_ports.stdout_lines == [center_ip ~ ':8427 open', center_ip ~ ':2222 closed',
+                                                 store_ip ~ ':2222 open', store_ip ~ ':8427 closed']
+        fail_msg: "{{ verify_marked_ports.stdout_lines }}"
+        quiet: true
 
 - name: Verify a tag change, a removed user, the dump, and the version guard
   hosts: vpn
@@ -287,6 +379,171 @@
       ansible.builtin.command: "{{ playbook }}"
       changed_when: true
 
+# A person's device joins as the README's Quick start says: tailscale up, the /register page it links to, and the
+# command that page and the README give, run in a terminal on the server. The device is no host of the role's.
+- name: Verify a person's device joining, its names, the relay and SSH
+  hosts: laptop
+  become: true
+  gather_facts: true
+  gather_subset:
+    - min
+  vars:
+    project: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tailscale_version: "{{ (lookup('ansible.builtin.file', project ~ '/defaults/main.yml') | from_yaml).headscale_tailscale_version }}"
+    beta_docker_ip: "{{ hostvars['beta'].container_ip }}"
+  tasks:
+    - name: Install Tailscale's signing key
+      ansible.builtin.copy:
+        src: "{{ project }}/files/tailscale.gpg"
+        dest: /usr/share/keyrings/tailscale.gpg
+        mode: "0644"
+
+    - name: Add Tailscale's repository
+      ansible.builtin.template:
+        src: "{{ project }}/templates/tailscale.sources.j2"
+        dest: /etc/apt/sources.list.d/tailscale.sources
+        mode: "0644"
+      vars:
+        _headscale_distribution: debian
+
+    - name: Install Tailscale, dig and iptables
+      ansible.builtin.apt:
+        name:
+          - tailscale={{ tailscale_version }}
+          - bind9-dnsutils
+          - iptables
+        update_cache: true
+
+    # No direct path to beta: UDP between the two is dropped, so they reach each other only through the relay.
+    - name: Drop UDP to and from beta
+      ansible.builtin.shell: >-
+        iptables -I INPUT -p udp -s {{ beta_docker_ip }} -j DROP &&
+        iptables -I OUTPUT -p udp -d {{ beta_docker_ip }} -j DROP
+      changed_when: true
+
+    - name: Run tailscale up, which waits for the device to be approved
+      ansible.builtin.command: systemd-run --unit=tailscale-up tailscale up --login-server https://hs.test
+      changed_when: true
+
+    - name: Wait for the link it shows
+      ansible.builtin.command: tailscale status --json
+      register: verify_laptop_login
+      until: (verify_laptop_login.stdout | from_json).AuthURL | default('') | length > 0
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Open the link
+      ansible.builtin.uri:
+        url: "{{ (verify_laptop_login.stdout | from_json).AuthURL }}"
+        return_content: true
+      register: verify_register_page
+
+    # In a terminal, as a person runs it: script gives the command the terminal compose exec expects.
+    - name: Approve the device with the README's command
+      vars:
+        auth_id: "{{ (verify_laptop_login.stdout | from_json).AuthURL | regex_replace('^.*/', '') }}"
+      delegate_to: vpn
+      ansible.builtin.command:
+        argv:
+          - script
+          - --quiet
+          - --return
+          - --command
+          - >-
+            docker compose --project-name headscale exec headscale
+            headscale --config /etc/headscale/config.yml auth register --user alice --auth-id {{ auth_id }}
+          - /dev/null
+      register: verify_register
+      changed_when: true
+
+    - name: Wait until the device runs
+      ansible.builtin.command: tailscale status --json
+      register: verify_laptop
+      until: (verify_laptop.stdout | from_json).BackendState == 'Running'
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Read the device on the server
+      delegate_to: vpn
+      ansible.builtin.command: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml nodes list --output json
+      register: verify_laptop_node
+      changed_when: false
+
+    - name: Check that the page shows the auth ID and the device is alice's, untagged
+      vars:
+        auth_id: "{{ (verify_laptop_login.stdout | from_json).AuthURL | regex_replace('^.*/', '') }}"
+        node: "{{ verify_laptop_node.stdout | from_json | selectattr('given_name', 'equalto', 'laptop') | first }}"
+      ansible.builtin.assert:
+        that:
+          # The page shows the command to run, with the device's ID.
+          - verify_register_page.content is search('headscale auth register --auth-id ' ~ auth_id)
+          - node.user.name == 'alice'
+          - node.tags | default([], true) | length == 0
+        fail_msg: "{{ verify_register.stdout }} {{ verify_laptop_node.stdout }}"
+        quiet: true
+
+    - name: Read beta's and gamma's addresses
+      delegate_to: "{{ item }}"
+      ansible.builtin.command: tailscale ip -4
+      register: verify_peers
+      changed_when: false
+      loop:
+        - beta
+        - gamma
+
+    - name: Ping beta, which the device reaches only through the relay, and gamma, which it reaches directly
+      ansible.builtin.shell: >-
+        tailscale ping --c 5 {{ verify_peers.results[0].stdout | trim }}; echo '---';
+        tailscale ping --c 10 {{ verify_peers.results[1].stdout | trim }}
+      register: verify_ping
+      changed_when: false
+      failed_when: false
+
+    - name: Check the paths
+      ansible.builtin.assert:
+        that:
+          - verify_ping.stdout.split('---')[0] is search('pong from beta .* via DERP\(headscale\)')
+          - verify_ping.stdout.split('---')[0] is not search('pong from beta .* via [0-9.]+:[0-9]+')
+          - verify_ping.stdout.split('---')[1] is search('pong from gamma .* via [0-9.]+:[0-9]+')
+        fail_msg: "{{ verify_ping.stdout_lines }}"
+        quiet: true
+
+    - name: Resolve beta under vpn.internal through the network's DNS
+      ansible.builtin.command: dig +short @100.100.100.100 beta.vpn.internal
+      register: verify_dns
+      until: verify_dns.stdout | trim == verify_peers.results[0].stdout | trim
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Listen on beta on 22
+      delegate_to: beta
+      ansible.builtin.command: systemd-run --unit=probe-22 python3 -m http.server 22
+      changed_when: true
+
+    # Through the relay still: people reach SSH on every server, and nothing else.
+    - name: Reach SSH on beta
+      ansible.builtin.command: nc -z -w 3 {{ verify_peers.results[0].stdout | trim }} 22
+      register: verify_ssh
+      until: verify_ssh.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Try beta on 5432, which no grant opens to people
+      ansible.builtin.command: nc -z -w 3 {{ verify_peers.results[0].stdout | trim }} 5432
+      register: verify_person_other
+      changed_when: false
+      failed_when: verify_person_other.rc == 0
+
+    - name: Let UDP to and from beta through again
+      ansible.builtin.shell: >-
+        iptables -D INPUT -p udp -s {{ beta_docker_ip }} -j DROP &&
+        iptables -D OUTPUT -p udp -d {{ beta_docker_ip }} -j DROP
+      changed_when: true
+
 # 1.1.0 ran the server as root without capabilities, so it reads only root's files: the way back hands them to root
 # first, which also leaves the data as on a host that always ran 1.1.0. This release, applied again, hands the files to
 # its user after the dump, keeping the database and the keys, so every client keeps its node.
@@ -413,10 +670,116 @@
       ansible.builtin.assert:
         that:
           - >-
-            verify_upgrade_check.stdout | regex_findall('(?m)^(vpn|alpha|beta|gamma|delta) +: ok=[0-9]+ +changed=0 ')
-            | length == 5
+            verify_upgrade_check.stdout | regex_findall('(?m)^(vpn|alpha|beta|gamma|delta|laptop) +: ok=[0-9]+ +changed=0 ')
+            | length == 6
         fail_msg: "{{ verify_upgrade_check.stdout_lines[-15:] }}"
         quiet: true
+
+    # The clients reconnected to the recreated server, and take a new policy from it: a grant pushed now opens its port.
+    - name: Grant web to db on 6000
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ playbook }} --limit vpn
+        --extra-vars '{"headscale_grants": [{"src": ["tag:web"], "dst": ["tag:db"], "ip": ["tcp:6000"]}]}'
+      changed_when: true
+
+    - name: Reach beta on 6000 from alpha
+      delegate_to: alpha
+      ansible.builtin.command: nc -z -w 3 {{ hostvars['beta'].verify_beta_ip }} 6000
+      register: verify_reconnected
+      until: verify_reconnected.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+# The way back as the README gives it: the newest dump restored into the emptied volume, the version file rewritten,
+# and the role applied. The dump is the one taken from 1.1.0's root server, so its files come back root's and the
+# role hands them to the server's user again. Every node and the server's keys are back, and a person's device reaches
+# SSH again.
+- name: Verify restoring a dump, as the README's way back does
+  hosts: vpn
+  become: true
+  gather_facts: false
+  environment:
+    ANSIBLE_FORCE_COLOR: "false"
+    ANSIBLE_NOCOLOR: "true"
+  vars:
+    cli: docker compose --project-name headscale exec -T headscale headscale --config /etc/headscale/config.yml
+    scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+    playbook: ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml
+    data: /var/lib/docker/volumes/headscale_data/_data
+  tasks:
+    - name: Read the keys, the nodes, the version and the newest dump
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        sha256sum {{ data }}/noise_private.key {{ data }}/derp_server_private.key; echo '---';
+        {{ cli }} nodes list --output json; echo '---';
+        cat /srv/headscale/.version; echo '---';
+        ls -1t /var/backups/compose-app/headscale/*.zst | head -1
+      args:
+        executable: /bin/bash
+      register: verify_restore_before
+      changed_when: false
+
+    - name: Restore the newest dump and rewrite the version file, as the README says
+      vars:
+        parts: "{{ verify_restore_before.stdout.split('---') }}"
+      ansible.builtin.shell: |
+        set -eo pipefail
+        cd /srv/headscale
+        docker compose stop headscale
+        zstd -dc {{ parts[3] | trim }} \
+          | docker run --rm -i -v headscale_data:/data alpine sh -c 'find /data -mindepth 1 -delete && tar -x -C /data'
+        echo {{ parts[2] | trim }} > /srv/headscale/.version
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Read where the files landed and whose they are
+      ansible.builtin.command: stat --format '%n %u' {{ data }}/db.sqlite {{ data }}/noise_private.key
+      register: verify_restored_files
+      changed_when: false
+
+    - name: Apply
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ playbook }}"
+      changed_when: true
+
+    - name: Read the keys, the nodes and the files of another owner
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        sha256sum {{ data }}/noise_private.key {{ data }}/derp_server_private.key; echo '---';
+        {{ cli }} nodes list --output json; echo '---';
+        find {{ data }} \( ! -uid 65532 -o ! -gid 65532 \) -print
+      args:
+        executable: /bin/bash
+      register: verify_restored
+      changed_when: false
+
+    - name: Check the restore
+      vars:
+        before: "{{ verify_restore_before.stdout.split('---') }}"
+        after: "{{ verify_restored.stdout.split('---') }}"
+      ansible.builtin.assert:
+        that:
+          # At the volume's root, as the dump's root server left them.
+          - verify_restored_files.stdout_lines == [data ~ '/db.sqlite 0', data ~ '/noise_private.key 0']
+          - after[0] | trim == before[0] | trim
+          - (after[1] | from_json | map(attribute='node_key') | sort) == (before[1] | from_json | map(attribute='node_key') | sort)
+          - after[2] | trim == ''
+        fail_msg: "{{ verify_restored_files.stdout }} {{ verify_restored.stdout }}"
+        quiet: true
+
+    - name: Reach SSH on beta from the person's device
+      delegate_to: laptop
+      ansible.builtin.command: nc -z -w 3 {{ hostvars['beta'].verify_beta_ip }} 22
+      register: verify_restored_ssh
+      until: verify_restored_ssh.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
 
 - name: Verify that a host leaving the inventory loses its node, but not in a run with --limit
   hosts: vpn
@@ -487,12 +850,26 @@
           - verify_removed.stdout != 'installed'
         quiet: true
 
-# Nothing in the tests left the server restarting or short of memory: past twice the health interval it is healthy.
-- name: Verify that the server stays healthy
+# Docker restarted, as by a reboot or an upgrade of Docker, starts the server again in the same container. Nothing in
+# the tests left it restarting or short of memory: past twice the health interval it is healthy.
+- name: Verify that the server starts again with Docker and stays healthy
   hosts: vpn
   become: true
   gather_facts: false
   tasks:
+    - name: Restart Docker # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl restart docker.service
+      changed_when: true
+
+    - name: Wait until the server is healthy again
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.State.Health.Status{{ '}}' }}' headscale-headscale-1
+      register: verify_after_restart
+      until: verify_after_restart.stdout | trim == 'healthy'
+      retries: 30
+      delay: 2
+      changed_when: false
+
     - name: Wait past twice the health interval
       ansible.builtin.wait_for:
         timeout: 25

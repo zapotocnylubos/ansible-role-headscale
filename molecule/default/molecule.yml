@@ -1,6 +1,6 @@
 ---
-# A server with Docker inside, which also joins its own network, and four clients, each a container booted with
-# systemd (Debian 13 and 12, Ubuntu 24.04), on a network of their own. A throwaway CA signs the server's certificate
+# A server with Docker inside, which also joins its own network, four clients and a person's device, each a container
+# booted with systemd (Debian 13 and 12, Ubuntu 24.04), on a network of their own. A throwaway CA signs the server's certificate
 # for hs.test, which every host trusts: Tailscale needs HTTPS to reconnect. Docker inside a container needs real
 # Docker underneath.
 # bin/setup installs the roles and collections into .ansible.

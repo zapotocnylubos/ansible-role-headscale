@@ -41,9 +41,19 @@ all:
           molecule_image: ubuntu:24.04
           headscale_tags:
             - tag:web
+          # As the monitoring role marks its center: every server may reach its ingest port.
+          monitoring_center: true
         # Debian 12; a test renames it.
         delta:
           container_name: headscale-test-delta
           container_ip: 10.89.95.14
           molecule_image: debian:12
           headscale_host_label: "{{ molecule_delta_label | default('delta') }}"
+          # As the backup role marks its store: every server may reach its port.
+          backup_store: true
+          backup_store_port: 2222
+        # A person's device, which the role leaves alone: the tests join it by hand, as the README says.
+        laptop:
+          container_name: headscale-test-laptop
+          container_ip: 10.89.95.15
+          headscale_client: false
