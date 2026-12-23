@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 (2026-12-23)
+
+- The backup store's port is granted only to the tags of the hosts marked `backup_client` or `backup_verifier`, the
+  store itself left out, not to every server. Grants go by tag: a host that shares a tag with a backup client still
+  reaches the store, so give a host that backs nothing up, such as a development machine, a tag of its own.
+- On upgrade, the policy loses that grant for every other tag. A host that reached the store's port for another
+  reason, such as SSH to the store host when `backup_store_port` is its sshd, needs a grant of its own in
+  `headscale_grants`.
+
 ## 1.3.1 (2026-12-21)
 
 - A static AAAA record is refused unless its value is an IPv6 address: `1:2:3` and `1::2::3` were let through, and

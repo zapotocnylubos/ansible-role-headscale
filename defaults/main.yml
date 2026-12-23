@@ -26,7 +26,7 @@ headscale_https_port: 443
 headscale_users: []
 
 # Who reaches what, in Tailscale's grants syntax. Empty: nothing reaches anything, apart from the exceptions the role
-# adds (servers to the monitoring center and the backup store, people to SSH).
+# adds (servers to the monitoring center, backup clients to the backup store, people to SSH).
 #   - src: ["tag:web"]
 #     dst: ["tag:db"]
 #     ip: ["tcp:5432"]

@@ -204,8 +204,9 @@
         fail_msg: "{{ verify_names.stdout }}"
         quiet: true
 
-# The grants the role adds for the other roles: every server to the monitoring center's ingest port and the backup
-# store's port, nothing else on them. gamma is the center, delta the store on 2222; both listen on both ports.
+# The grants the role adds for the other roles: every server to the monitoring center's ingest port, a backup client
+# to the backup store's port, nothing else on them. gamma is the center, delta the store on 2222; both listen on both
+# ports. alpha is a backup client; beta is not, nor is vpn, which shares tag:server with the store and its verifier.
 - name: Verify the grants for the monitoring center and the backup store
   hosts: alpha
   become: true
@@ -249,6 +250,43 @@
           - verify_marked_ports.stdout_lines == [center_ip ~ ':8427 open', center_ip ~ ':2222 closed',
                                                  store_ip ~ ':2222 open', store_ip ~ ':8427 closed']
         fail_msg: "{{ verify_marked_ports.stdout_lines }}"
+        quiet: true
+
+- name: Verify that a server that backs nothing up does not reach the backup store
+  hosts: beta,vpn
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the center's and the store's addresses in the network
+      delegate_to: "{{ item }}"
+      ansible.builtin.command: tailscale ip -4
+      register: verify_marked
+      changed_when: false
+      loop:
+        - gamma
+        - delta
+
+    - name: Try the center's ingest port and the store's port
+      vars:
+        center_ip: "{{ verify_marked.results[0].stdout | trim }}"
+        store_ip: "{{ verify_marked.results[1].stdout | trim }}"
+      ansible.builtin.shell: >-
+        for target in {{ center_ip }}:8427 {{ store_ip }}:2222; do
+        nc -z -w 3 "${target%:*}" "${target#*:}" && echo "$target open" || echo "$target closed"; done
+      register: verify_beta_ports
+      until: verify_beta_ports.stdout is search(center_ip ~ ':8427 open')
+      retries: 10
+      delay: 2
+      changed_when: false
+
+    - name: Check that it reaches the center and not the store
+      vars:
+        center_ip: "{{ verify_marked.results[0].stdout | trim }}"
+        store_ip: "{{ verify_marked.results[1].stdout | trim }}"
+      ansible.builtin.assert:
+        that:
+          - verify_beta_ports.stdout_lines == [center_ip ~ ':8427 open', store_ip ~ ':2222 closed']
+        fail_msg: "{{ verify_beta_ports.stdout_lines }}"
         quiet: true
 
 - name: Verify a tag change, a removed user, the dump, and the version guard

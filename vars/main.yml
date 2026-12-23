@@ -15,7 +15,8 @@ _headscale_servers: >-
      | map(attribute='inventory_hostname') | list }}
 _headscale_server_host: "{{ _headscale_servers | first | default('') }}"
 
-# Hosts the other roles mark, whose ports every server may reach: the one exception to "nothing reaches anything".
+# Hosts the other roles mark: the monitoring center, whose ingest port every server may reach, and the backup store,
+# whose port the backup role's clients and verifier may reach. The exceptions to "nothing reaches anything".
 _headscale_monitoring_center: >-
   {{ groups['all'] | map('extract', hostvars) | selectattr('monitoring_center', 'defined')
      | rejectattr('monitoring_center', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
@@ -24,6 +25,16 @@ _headscale_backup_store: >-
   {{ groups['all'] | map('extract', hostvars) | selectattr('backup_store', 'defined')
      | rejectattr('backup_store', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
      | map(attribute='inventory_hostname') | list }}
+# The store itself is left out: its verifier reaches it without the network, and its tags would open it to every host
+# that shares them.
+_headscale_backup_clients: >-
+  {{ ((groups['all'] | map('extract', hostvars) | selectattr('backup_client', 'defined')
+       | rejectattr('backup_client', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
+       | map(attribute='inventory_hostname') | list)
+      + (groups['all'] | map('extract', hostvars) | selectattr('backup_verifier', 'defined')
+       | rejectattr('backup_verifier', 'in', [false, 'false', 'False', 'no', '0', 0, ''])
+       | map(attribute='inventory_hostname') | list))
+     | difference(_headscale_backup_store) }}
 
 # The server's settings decide for the whole network, whichever host reads them: a client of a run in which the server
 # comes later, or not at all with --limit, reads the server's.
@@ -52,9 +63,12 @@ _headscale_clients: >-
   {{ found }}
 
 _headscale_client_tags: "{{ _headscale_clients | map(attribute='tags') | flatten | unique | sort }}"
+_headscale_backup_client_tags: >-
+  {{ _headscale_clients | selectattr('host', 'in', _headscale_backup_clients) | map(attribute='tags') | flatten
+     | unique | sort }}
 
-# The grants the role adds. People reach SSH on each server's own port; servers reach the monitoring center and the
-# backup store. None is written without a source.
+# The grants the role adds. People reach SSH on each server's own port; servers reach the monitoring center, and the
+# backup role's clients the backup store. None is written without a source.
 _headscale_grants_automatic: >-
   {%- set grants = [] -%}
   {%- if headscale_users | length > 0 -%}
@@ -70,8 +84,10 @@ _headscale_grants_automatic: >-
   {%-     set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:monitoring-center'],
                                  'ip': ['tcp:' ~ (hostvars[center].monitoring_center_ingest_port | default(8427))]}) -%}
   {%-   endfor -%}
+  {%- endif -%}
+  {%- if _headscale_backup_client_tags | length > 0 -%}
   {%-   for store in _headscale_backup_store -%}
-  {%-     set _ = grants.append({'src': _headscale_client_tags, 'dst': ['tag:backup-store'],
+  {%-     set _ = grants.append({'src': _headscale_backup_client_tags, 'dst': ['tag:backup-store'],
                                  'ip': ['tcp:' ~ (hostvars[store].backup_store_port | default(22))]}) -%}
   {%-   endfor -%}
   {%- endif -%}

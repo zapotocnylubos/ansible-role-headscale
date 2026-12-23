@@ -36,6 +36,8 @@ all:
           container_ip: 10.89.95.11
           headscale_tags:
             - tag:web
+          # As the backup role marks its clients: they, and not beta, may reach the store's port.
+          backup_client: true
         beta:
           container_name: headscale-test-beta
           container_ip: 10.89.95.12
@@ -60,8 +62,10 @@ all:
           container_ip: 10.89.95.14
           molecule_image: debian:12
           headscale_host_label: "{{ molecule_delta_label | default('delta') }}"
-          # As the backup role marks its store: every server may reach its port.
+          # As the backup role marks its store, with the verifier beside it: its clients may reach its port, and the
+          # store's own tag:server opens it to nobody.
           backup_store: true
+          backup_verifier: true
           backup_store_port: 2222
         # A person's device, which the role leaves alone: the tests join it by hand, as the README says.
         laptop:

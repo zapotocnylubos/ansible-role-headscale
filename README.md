@@ -17,7 +17,8 @@ pushing to the center, backup clients reaching the store.
 
 - **Closed by default.** The policy grants nothing but three exceptions the other roles need:
   - every server to the monitoring center's ingest port;
-  - every server to the backup store's port;
+  - the hosts marked `backup_client` or `backup_verifier` to the backup store's port. Grants go by tag, so a host
+    sharing a tag with one of them reaches the store too: give a host that backs nothing up a tag of its own;
   - every person in `headscale_users` to SSH on every server.
 
   Anything else is a grant you write, in Tailscale's grants syntax.
@@ -69,7 +70,7 @@ pushing to the center, backup clients reaching the store.
 roles:
   - name: zapotocnylubos.headscale
     src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
-    version: v1.3.1
+    version: v1.4.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -325,7 +326,8 @@ cover:
 - the metrics on the server, and the health page at the server's address;
 - a client denied by default, then a grant that opens exactly its port; a name under `vpn.internal` not resolved on
   a server, and `tailscale ip -4 <name>` giving the address;
-- every server reaching the monitoring center's ingest port and the backup store's port, and nothing else on them;
+- every server reaching the monitoring center's ingest port, a backup client the backup store's port, and neither a
+  server that backs nothing up nor one sharing a tag with the store, and nothing else on them;
 - a tag change without joining again, and a removed user;
 - the dump before a change, with the keys in it;
 - a refused downgrade;
