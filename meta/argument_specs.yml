@@ -82,7 +82,7 @@ argument_specs:
         description: Headscale's settings, merged over the role's own.
       headscale_version:
         type: str
-        default: 0.29.8
+        default: 0.29.9
         description: Headscale's image tag, one minor version at a time.
       headscale_tailscale_version:
         type: str

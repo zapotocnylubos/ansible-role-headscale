@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 (2026-12-26)
+
+- Headscale 0.29.9, built with a Go release and dependencies that fix vulnerabilities in HTTP, JSON and MIME handling.
+- On upgrade, the server dumps its data, paused meanwhile, and is recreated: the control plane is away for seconds,
+  while connected hosts keep reaching each other; nobody joins again. Clients do not change.
+- Going back to an earlier release of the role, set `headscale_version: 0.29.9` with it, or restore the dump as the
+  README says: the role refuses to take the server back to the older Headscale that release pins.
+
 ## 1.4.0 (2026-12-23)
 
 - The backup store's port is granted only to the tags of the hosts marked `backup_client` or `backup_verifier`, the

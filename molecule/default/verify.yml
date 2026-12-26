@@ -821,10 +821,15 @@
         chdir: /srv/headscale
       changed_when: true
 
+    # On this release's Headscale: the role refuses to take the server back to the older one that 1.1.0 pins.
     - name: Apply 1.1.0
       delegate_to: localhost
       become: false
-      ansible.builtin.command: "{{ playbook }} --extra-vars molecule_role={{ release }}"
+      vars:
+        defaults: "{{ lookup('ansible.builtin.file', scenario ~ '/../../defaults/main.yml') | from_yaml }}"
+      ansible.builtin.command: >-
+        {{ playbook }} --extra-vars molecule_role={{ release }}
+        --extra-vars headscale_version={{ defaults.headscale_version }}
       changed_when: true
 
     - name: Read the server's user and the nodes under 1.1.0
@@ -1058,10 +1063,15 @@
         version: v1.2.2
         depth: 1
 
+    # On this release's Headscale: the role refuses to take the server back to the older one that 1.2.2 pins.
     - name: Apply 1.2.2
       delegate_to: localhost
       become: false
-      ansible.builtin.command: "{{ playbook }} --extra-vars molecule_role={{ release }}"
+      vars:
+        defaults: "{{ lookup('ansible.builtin.file', scenario ~ '/../../defaults/main.yml') | from_yaml }}"
+      ansible.builtin.command: >-
+        {{ playbook }} --extra-vars molecule_role={{ release }}
+        --extra-vars headscale_version={{ defaults.headscale_version }}
       changed_when: true
 
     - name: Resolve the static record on the device under 1.2.2
