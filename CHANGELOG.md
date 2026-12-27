@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.3 (2026-12-27)
+
+- The server starts again after a crash that follows a policy reload. 1.4.2 did so only after a reboot, although it
+  claimed both: Docker still took the reload's signal for a stop by hand. The reload no longer goes through Docker.
+- On upgrade, the server dumps its data, paused for a moment, and keeps running: only a comment in its compose file
+  changes. Clients do not change.
+
 ## 1.4.2 (2026-12-27)
 
 - The server starts again after a reboot or a crash that follows a policy reload. Docker took the reload's signal for

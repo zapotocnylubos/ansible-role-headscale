@@ -4,8 +4,7 @@ name: {{ _headscale_project }}
 services:
   headscale:
     image: headscale/headscale:{{ headscale_version }}
-    # Not unless-stopped: Docker takes the signal of a reload for a stop by hand, and would then start the service neither
-    # after a reboot nor after a crash.
+    # Not unless-stopped: a server someone stopped by hand is started again by a reboot, since the network needs it.
     restart: always
     command:
       - --config

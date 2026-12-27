@@ -70,7 +70,7 @@ pushing to the center, backup clients reaching the store.
 roles:
   - name: zapotocnylubos.headscale
     src: git+https://github.com/zapotocnylubos/ansible-role-headscale.git
-    version: v1.4.2
+    version: v1.4.3
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.3
@@ -322,7 +322,8 @@ Molecule runs a server with Docker inside, which joins its own network, four cli
 container with systemd (Debian 13 and 12, Ubuntu 24.04). A throwaway CA signs the server's certificate. The tests
 cover:
 - the nodes and their tags, and that tagged nodes never expire;
-- a policy reload left undone by a run that stopped, done by the next;
+- a policy reload left undone by a run that stopped, done by the next, and the server started again after a crash that
+  follows a reload;
 - the metrics on the server, and the health page at the server's address;
 - a client denied by default, then a grant that opens exactly its port; a name under `vpn.internal` not resolved on
   a server, and `tailscale ip -4 <name>` giving the address;

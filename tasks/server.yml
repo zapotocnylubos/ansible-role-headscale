@@ -307,8 +307,13 @@
         group: root
         mode: "0644"
 
+    # Not with docker kill: Docker takes its signal for a stop by hand, and would not start the server again when it
+    # crashes.
     - name: Reload the policy
-      ansible.builtin.command: docker compose --project-name {{ _headscale_project }} kill --signal HUP headscale
+      ansible.builtin.shell: |
+        set -eu
+        container="$(docker compose --project-name {{ _headscale_project }} ps --quiet headscale)"
+        kill -HUP "$(docker inspect --format '{{ '{{' }}.State.Pid{{ '}}' }}' "$container")"
       changed_when: true
 
     - name: Forget the reload

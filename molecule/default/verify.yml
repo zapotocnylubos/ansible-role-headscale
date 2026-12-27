@@ -1208,11 +1208,6 @@
   become: true
   gather_facts: false
   tasks:
-    # A policy reload is this signal, after which Docker must still start the server.
-    - name: Reload the policy
-      ansible.builtin.command: docker compose --project-name headscale kill --signal HUP headscale
-      changed_when: true
-
     - name: Restart Docker # noqa: command-instead-of-module
       ansible.builtin.command: systemctl restart docker.service
       changed_when: true
@@ -1243,3 +1238,45 @@
           - verify_health.stdout | trim == 'healthy 0 false'
         fail_msg: "{{ verify_health.stdout }}"
         quiet: true
+
+    # The role's own reload, left to do as by a run that stopped before it. Docker must still start the server again when
+    # it crashes afterwards.
+    - name: Leave a policy reload to do
+      ansible.builtin.file:
+        path: /srv/headscale/.reload-pending
+        state: touch
+        mode: "0600"
+      changed_when: true
+
+    - name: Apply, which reloads the policy
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        ansible-playbook --inventory {{ scenario }}/inventory.yml {{ scenario }}/converge.yml --limit vpn
+      environment:
+        ANSIBLE_FORCE_COLOR: "false"
+        ANSIBLE_NOCOLOR: "true"
+      vars:
+        scenario: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+      register: verify_crash_reload
+      changed_when: true
+      failed_when: >-
+        verify_crash_reload.rc != 0
+        or verify_crash_reload.stdout is not search('Reload the policy\\][^\\n]*\\n+changed: \\[vpn\\]')
+
+    - name: End the server as a crash does
+      ansible.builtin.shell: |
+        set -eu
+        kill -9 "$(docker inspect --format '{{ '{{' }}.State.Pid{{ '}}' }}' headscale-headscale-1)"
+        sleep 2
+      changed_when: true
+
+    - name: Wait until Docker has started it again
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.State.Health.Status{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}'
+        headscale-headscale-1
+      register: verify_after_crash
+      until: verify_after_crash.stdout | trim == 'healthy 1'
+      retries: 30
+      delay: 2
+      changed_when: false
