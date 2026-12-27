@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.4 (2026-12-27)
+
+- An upgrade that keeps the server's container, as one to 1.4.3 does, no longer fails with "headscale did not become
+  healthy". The server ran all along: Docker calls it unhealthy for seconds after the pause of the dump, for which the
+  role now waits. If 1.4.3 failed on your host, apply this version: it finishes what was left to do.
+- On upgrade, the server dumps its data, paused for a moment, and keeps running. Clients do not change.
+
 ## 1.4.3 (2026-12-27)
 
 - The server starts again after a crash that follows a policy reload. 1.4.2 did so only after a reboot, although it

@@ -211,7 +211,8 @@
         {{ {'tls.crt': headscale_tls_cert, 'tls.key': headscale_tls_key} if headscale_tls == 'files' else {} }}
       # The database and the keys that identify the server to every client, with Headscale paused so the database is
       # consistent; docker cp reads a stopped container too. When the running server's data changes owner, it is
-      # stopped instead, and stays stopped for the files to be handed over before the deploy starts it again.
+      # stopped instead, and stays stopped for the files to be handed over before the deploy starts it again. Docker calls
+      # a paused container unhealthy until its next check, which the deploy would take for a failure: the dump waits.
       dump: >-
         c="$(docker compose ps --all --quiet headscale)";
         {% if headscale_chown_needed | bool and headscale_running.stdout | length > 0 %}
@@ -219,9 +220,15 @@
         docker cp "$c":/var/lib/headscale/. -;
         {{ headscale_chown }}
         {% else %}
-        if [ -n "$(docker compose ps --status running --quiet headscale)" ]; then
+        paused="$(docker compose ps --status running --quiet headscale)";
+        if [ -n "$paused" ]; then
         docker pause "$c" >/dev/null; trap 'docker unpause "$c" >/dev/null' EXIT; fi;
-        docker cp "$c":/var/lib/headscale/. -
+        docker cp "$c":/var/lib/headscale/. -;
+        if [ -n "$paused" ]; then
+        docker unpause "$c" >/dev/null; trap - EXIT;
+        for _ in $(seq 30); do
+        [ "$(docker inspect --format '{{ '{{' }}.State.Health.Status{{ '}}' }}' "$c")" != healthy ] || break;
+        sleep 1; done; fi
         {% endif %}
       public:
         - headscale
