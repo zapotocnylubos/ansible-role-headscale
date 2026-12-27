@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2 (2026-12-27)
+
+- The server starts again after a reboot or a crash that follows a policy reload. Docker took the reload's signal for
+  a stop by hand, so after any change of the policy the next reboot left the network without its server until
+  `docker start headscale-headscale-1`.
+- On upgrade, the server dumps its data, paused meanwhile, and is recreated: the control plane is away for seconds,
+  while connected hosts keep reaching each other. Clients do not change.
+
 ## 1.4.1 (2026-12-26)
 
 - Headscale 0.29.9, built with a Go release and dependencies that fix vulnerabilities in HTTP, JSON and MIME handling.
